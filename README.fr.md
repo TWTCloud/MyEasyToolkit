@@ -2,7 +2,7 @@
 
 [English version](README.md)
 
-MyEasyToolkit permet de trouver, de lire et de lancer des scripts Bash et PowerShell dans le terminal. Indiquez un dossier local, un index HTTP(S) ou un dépôt GitHub public.
+MyEasyToolkit permet de trouver et de lancer des scripts Bash et PowerShell dans le terminal. Indiquez un dossier local, un index HTTP(S) ou un dépôt GitHub public.
 
 Le site public fournit les instructions d’installation. Les préversions GitHub contiennent les archives de distribution signées destinées à la chaîne de publication.
 
@@ -10,7 +10,7 @@ Le site public fournit les instructions d’installation. Les préversions GitHu
 
 1. Suivez le [guide d’installation](https://www.myeasytoolkit.com/fr) de votre plateforme.
 2. Lancez `myeasytoolkit`, puis choisissez **Local**, **HTTP** ou **GitHub**.
-3. Sélectionnez un script et relisez-le avant de confirmer son exécution.
+3. Ouvrez et relisez le code du script à sa source. Sélectionnez ensuite le script dans MyEasyToolkit et confirmez son exécution.
 
 ```sh
 myeasytoolkit

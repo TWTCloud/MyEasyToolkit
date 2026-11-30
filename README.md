@@ -2,7 +2,7 @@
 
 [Version française](README.fr.md)
 
-MyEasyToolkit is an interactive terminal browser for finding, reading, and running Bash and PowerShell scripts. Point it at a local directory, an HTTP(S) index, or a public GitHub repository.
+MyEasyToolkit is an interactive terminal browser for finding and running Bash and PowerShell scripts. Point it at a local directory, an HTTP(S) index, or a public GitHub repository.
 
 The public installation site is the supported way to install MyEasyToolkit. GitHub Releases contains signed distribution bundles marked as pre-releases for the publishing pipeline.
 
@@ -10,7 +10,7 @@ The public installation site is the supported way to install MyEasyToolkit. GitH
 
 1. Follow the [installation guide](https://www.myeasytoolkit.com/en) for your platform.
 2. Run `myeasytoolkit` and choose **Local**, **HTTP**, or **GitHub**.
-3. Select a script and review it before confirming execution.
+3. Open and review the script’s code at its source. Then select the script in MyEasyToolkit and confirm execution.
 
 ```sh
 myeasytoolkit
