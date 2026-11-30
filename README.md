@@ -40,4 +40,4 @@ See the [detailed usage guide in French](docs/usage.fr.md) for filters, keyboard
 
 ## License
 
-Licensing for the project code is under review. See the repository for the current licensing terms before reusing code or redistributing builds. Third-party components retain their respective licenses.
+The project code is licensed under [GPL-3.0-only](LICENSE). See the [third-party notices](THIRD-PARTY.md) and the [distribution guide](docs/distribution.md#licence-et-sources-correspondantes) for the corresponding source of licensed builds.

@@ -40,4 +40,4 @@ Le [guide d’utilisation détaillé](docs/usage.fr.md) couvre les filtres, les 
 
 ## Licence
 
-La licence du code du projet est en cours de vérification. Consultez les conditions en vigueur dans le dépôt avant de réutiliser le code ou de redistribuer les binaires. Les composants tiers conservent leurs licences respectives.
+Le code du projet est distribué sous [GPL-3.0-only](LICENSE). Consultez les [notices des composants tiers](THIRD-PARTY.md) et le [guide de distribution](docs/distribution.md#licence-et-sources-correspondantes) pour retrouver les sources qui correspondent aux binaires sous licence GPL.
