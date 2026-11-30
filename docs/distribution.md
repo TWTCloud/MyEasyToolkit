@@ -17,12 +17,12 @@ La publication exige :
 L'environnement GitHub `prod` n'accepte que la branche `main` : les jobs `validate` et `publish` de la publication et le job du workflow « Verify distribution signing key » le déclarent pour lire ces trois secrets. Un secret ne se relit pas, il se remplace :
 
 ```bash
-gh secret set APT_SIGNING_KEY --env prod --repo williamboglietti/MyEasyToolkit
-gh secret set APT_SIGNING_PASSPHRASE --env prod --repo williamboglietti/MyEasyToolkit
-gh secret set PACKAGES_MYEASYTOOLKIT_COM --env prod --repo williamboglietti/MyEasyToolkit
+gh secret set APT_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit
+gh secret set APT_SIGNING_PASSPHRASE --env prod --repo TWTCloud/MyEasyToolkit
+gh secret set PACKAGES_MYEASYTOOLKIT_COM --env prod --repo TWTCloud/MyEasyToolkit
 ```
 
-Ne jamais committer de clé privée ou de phrase secrète. L'installateur shell publié incorpore l'empreinte de la clé qui a signé les métadonnées APT ; si elle change, les installations existantes doivent faire l'objet d'une procédure de rotation explicite. Les URL de publication sont servies par le Worker du dépôt [MyEasyToolkit.com](https://github.com/williamboglietti/MyEasyToolkit.com).
+Ne jamais committer de clé privée ou de phrase secrète. L'installateur shell publié incorpore l'empreinte de la clé qui a signé les métadonnées APT ; si elle change, les installations existantes doivent faire l'objet d'une procédure de rotation explicite. Les URL de publication sont servies par le Worker du dépôt `TWTCloud/MyEasyToolkit.com` (dépôt de distribution à accès restreint).
 
 Le workflow manuel « Verify distribution signing key » vérifie sur `main` les deux secrets de signature, l'absence de clé principale privée, leur correspondance avec le trousseau public et l'accès du jeton au workflow du site, sans créer de version ni déployer de site. La lecture du workflow ne prouve pas que le jeton pourra le déclencher ; ce droit doit aussi être vérifié lors de la réception du parcours de publication.
 
