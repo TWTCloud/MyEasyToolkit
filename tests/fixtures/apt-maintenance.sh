@@ -61,7 +61,11 @@ for platform in darwin linux windows; do
 done
 
 export MET_APT_SIGNING_SUBKEY="${subkeys[2]}"
-bash packaging/stage-release.sh "$inputs" "$work/dist" "$primary" "$work/key-2.gpg" "$primary" 3.0
+source_archive=https://github.com/TWTCloud/MyEasyToolkit/releases/download/test/myeasytoolkit-source.tar.gz
+MET_SOURCE_URL="$source_archive" bash packaging/stage-release.sh "$inputs" "$work/dist" "$primary" "$work/key-2.gpg" "$primary" 3.0
+cmp LICENSE "$work/dist/releases/latest/LICENSE"
+cmp THIRD-PARTY.md "$work/dist/releases/latest/THIRD-PARTY.md"
+grep -Fx "$source_archive" "$work/dist/releases/latest/SOURCE.txt"
 for script in "$work/dist/install.sh" "$work/dist/releases/"*.sh; do
   bash -n "$script"
 done

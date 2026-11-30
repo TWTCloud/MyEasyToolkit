@@ -35,7 +35,11 @@ install -d "$package_dir/DEBIAN" "$package_dir/usr/bin" "$package_dir/usr/share/
 install -m 755 "$binary" "$package_dir/usr/bin/myeasytoolkit"
 doc_dir="$package_dir/usr/share/doc/myeasytoolkit"
 install -m 644 README.md "$doc_dir/README.md"
-install -m 644 LICENSE "$doc_dir/copyright"
+{
+  printf 'MyEasyToolkit\nCopyright (c) 2026 William Boglietti\nLicense: GPL-3.0-only\n\n'
+  cat LICENSE
+} > "$doc_dir/copyright"
+chmod 644 "$doc_dir/copyright"
 install -m 644 THIRD-PARTY.md "$doc_dir/THIRD-PARTY.md"
 if [[ -n "${MET_SOURCE_URL:-}" ]]; then
   printf '%s\n' "$MET_SOURCE_URL" > "$doc_dir/SOURCE.txt"
