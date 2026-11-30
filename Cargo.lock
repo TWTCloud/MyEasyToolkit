@@ -1138,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "myeasytoolkit"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "crossterm",
  "portable-pty",

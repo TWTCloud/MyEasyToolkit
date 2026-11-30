@@ -2201,6 +2201,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("--help" | "-h") => {
             println!("Usage : myeasytoolkit [URL_DU_DEPOT]\nNaviguez avec le clavier ou la souris ; confirmez avant chaque exécution.");
+            if let Some(source_url) = option_env!("MET_SOURCE_URL") {
+                println!("Sources de cette version : {source_url}");
+            }
             return Ok(());
         }
         _ => {}

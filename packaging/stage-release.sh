@@ -44,6 +44,10 @@ for file in "${files[@]}"; do
   (cd "$output_dir/releases/latest" && sha256sum "$file" > "$file.sha256")
 done
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+install -m 644 "$repo_root/LICENSE" "$repo_root/THIRD-PARTY.md" "$output_dir/releases/latest/"
+if [[ -n "${MET_SOURCE_URL:-}" ]]; then
+  printf '%s\n' "$MET_SOURCE_URL" > "$output_dir/releases/latest/SOURCE.txt"
+fi
 keyring_work="$(mktemp -d)"
 trap 'rm -rf "$keyring_work"' EXIT
 if [[ $# -eq 6 ]]; then

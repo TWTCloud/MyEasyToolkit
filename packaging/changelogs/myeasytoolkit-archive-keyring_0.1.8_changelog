@@ -1,0 +1,5 @@
+myeasytoolkit-archive-keyring (0.1.8) stable; urgency=medium
+
+  * Reconstruire le trousseau avec la version 0.1.8 de MyEasyToolkit.
+
+ -- MyEasyToolkit <security@myeasytoolkit.com>  Mon, 30 Nov 2026 01:10:00 +0000

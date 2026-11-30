@@ -169,3 +169,4 @@ jobs:
       - run: shellcheck installers/*.sh packaging/*.sh tests/*.sh
       - run: bash tests/install-shell.sh
       - run: bash tests/release-revision.sh
+      - run: bash tests/publish-release.sh

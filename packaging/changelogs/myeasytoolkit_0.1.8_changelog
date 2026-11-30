@@ -1,0 +1,8 @@
+myeasytoolkit (0.1.8) stable; urgency=medium
+
+  * Distribuer le programme sous GPL-3.0-only et publier les sources
+    correspondant à chaque version binaire.
+  * Conserver l’adresse des sources dans les paquets et dans l’aide.
+  * Respecter les filtres de documentation de dpkg lors de la réparation.
+
+ -- MyEasyToolkit <security@myeasytoolkit.com>  Mon, 30 Nov 2026 01:10:00 +0000
