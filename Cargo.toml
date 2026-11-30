@@ -2,6 +2,7 @@
 name = "myeasytoolkit"
 version = "0.1.7"
 edition = "2021"
+license = "GPL-3.0-only"
 description = "Browse and run scripts from HTTP repositories"
 
 [dependencies]

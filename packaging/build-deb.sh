@@ -33,7 +33,13 @@ package_dir="$(mktemp -d)"
 trap 'rm -rf "$package_dir"' EXIT
 install -d "$package_dir/DEBIAN" "$package_dir/usr/bin" "$package_dir/usr/share/doc/myeasytoolkit"
 install -m 755 "$binary" "$package_dir/usr/bin/myeasytoolkit"
-install -m 644 README.md "$package_dir/usr/share/doc/myeasytoolkit/README.md"
+doc_dir="$package_dir/usr/share/doc/myeasytoolkit"
+install -m 644 README.md "$doc_dir/README.md"
+install -m 644 LICENSE "$doc_dir/copyright"
+install -m 644 THIRD-PARTY.md "$doc_dir/THIRD-PARTY.md"
+if [[ -n "${MET_SOURCE_URL:-}" ]]; then
+  printf '%s\n' "$MET_SOURCE_URL" > "$doc_dir/SOURCE.txt"
+fi
 cat > "$package_dir/DEBIAN/control" <<CONTROL
 Package: myeasytoolkit
 Version: $version
@@ -45,7 +51,7 @@ Depends: libc6, ca-certificates, bash
 Description: Browse and run scripts from HTTP repositories
  Interactive terminal browser for public and authenticated script repositories.
 CONTROL
-(cd "$package_dir" && md5sum usr/bin/myeasytoolkit usr/share/doc/myeasytoolkit/README.md > DEBIAN/md5sums)
+(cd "$package_dir" && md5sum usr/bin/myeasytoolkit usr/share/doc/myeasytoolkit/* > DEBIAN/md5sums)
 mkdir -p dist
 # zstd, the default on recent dpkg versions, cannot be read by Debian 10/11.
 dpkg-deb -Zxz --build --root-owner-group "$package_dir" "dist/myeasytoolkit_${version}_${arch}.deb"

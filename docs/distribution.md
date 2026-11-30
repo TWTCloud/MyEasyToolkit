@@ -78,3 +78,20 @@ de signature détachée.
 Le routage des installateurs et du site est documenté dans le dépôt MyEasyToolkit.com.
 
 La clé publique et son empreinte sont versionnées dans `packaging/`. La publication refuse une clé privée qui ne correspond pas à cette empreinte. Prévoir la rotation avant l'expiration des clés et la distribution de la nouvelle confiance aux installations existantes.
+
+## Licence et sources correspondantes
+
+Le code MyEasyToolkit est distribué sous [GPL-3.0-only](../LICENSE). Les
+[composants tiers](../THIRD-PARTY.md) conservent leurs licences.
+
+Pour une distribution produite après ce changement, le fichier
+`releases/latest/SOURCE.txt` sur le site de téléchargement donne l’URL de
+l’archive `myeasytoolkit-source.tar.gz` qui correspond exactement à ses
+binaires. Le paquet Debian et les archives Unix conservent aussi cette URL.
+Les archives GitHub et les paquets déjà publiés restent liés à leur propre
+révision et à leurs conditions de distribution.
+
+Pour reconstruire le programme depuis l’archive correspondante, décompressez
+le fichier puis lancez `cargo build --release --frozen` dans le dossier
+`myeasytoolkit-source` avec Rust et les outils système de la plateforme.
+Les scripts de packaging et la configuration Cargo se trouvent dans l’archive.

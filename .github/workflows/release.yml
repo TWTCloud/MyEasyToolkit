@@ -18,6 +18,8 @@ jobs:
        github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success')
     outputs:
       revision: ${{ steps.revision.outputs.revision }}
+      release_tag: ${{ steps.revision.outputs.release_tag }}
+      source_url: ${{ steps.revision.outputs.source_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +37,9 @@ jobs:
           SUCCESSFUL_CI_COUNT="$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$RELEASE_REVISION&event=push&status=success" --jq '.total_count')"
           export MAIN_REVISION SUCCESSFUL_CI_COUNT
           revision="$(bash packaging/validate-release-revision.sh)"
-          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+          tag="build-$revision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/myeasytoolkit-source.tar.gz"
+          printf 'revision=%s\nrelease_tag=%s\nsource_url=%s\n' "$revision" "$tag" "$source_url" >> "$GITHUB_OUTPUT"
       - name: Verify access to the site deployment workflow
         env:
           GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
@@ -47,6 +51,8 @@ jobs:
           [[ "$state" == active ]] || { echo 'Workflow de déploiement du site indisponible.' >&2; exit 1; }
   build:
     needs: validate
+    env:
+      MET_SOURCE_URL: ${{ needs.validate.outputs.source_url }}
     strategy:
       fail-fast: false
       matrix:
@@ -77,7 +83,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          tar -czf "dist/myeasytoolkit-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" -C "target/${{ matrix.target }}/release" myeasytoolkit
+          printf '%s\n' "$MET_SOURCE_URL" > "$RUNNER_TEMP/SOURCE.txt"
+          tar -czf "dist/myeasytoolkit-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" \
+            -C "$GITHUB_WORKSPACE/target/${{ matrix.target }}/release" myeasytoolkit \
+            -C "$GITHUB_WORKSPACE" LICENSE THIRD-PARTY.md -C "$RUNNER_TEMP" SOURCE.txt
       - name: Package Debian binary
         if: matrix.platform == 'linux'
         shell: bash
@@ -124,9 +133,13 @@ jobs:
           merge-multiple: true
       - name: Install repository tools
         run: sudo apt-get update && sudo apt-get install -y apt-utils
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Create corresponding source archive
+        run: bash packaging/build-source-archive.sh myeasytoolkit-source.tar.gz
       - name: Create signed distribution
         shell: bash
         env:
+          MET_SOURCE_URL: ${{ needs.validate.outputs.source_url }}
           SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
           SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
         run: |
@@ -148,22 +161,21 @@ jobs:
           tar -C distribution -czf distribution.tar.gz apt releases install.sh install.ps1 _headers
           gpg --batch --yes --pinentry-mode loopback --passphrase-file "$MET_GPG_PASSPHRASE_FILE" --local-user "$fingerprint" --detach-sign --output distribution.tar.gz.sig distribution.tar.gz
       - name: Publish signed bundle to GitHub
-        id: bundle
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REVISION: ${{ needs.validate.outputs.revision }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
         run: |
           set -euo pipefail
-          tag="build-${RELEASE_REVISION}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" distribution.tar.gz distribution.tar.gz.sig \
+          gh release create "$RELEASE_TAG" distribution.tar.gz distribution.tar.gz.sig myeasytoolkit-source.tar.gz \
             --repo "$GITHUB_REPOSITORY" --target "$RELEASE_REVISION" --prerelease --latest=false \
-            --title "Distribution ${RELEASE_REVISION:0:12}" --notes "Signed distribution bundle for site deployment."
-          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+            --title "Distribution ${RELEASE_REVISION:0:12}" \
+            --notes "Signed distribution bundle for site deployment and corresponding source archive."
       - name: Trigger site deployment
         env:
           GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
-          RELEASE_TAG: ${{ steps.bundle.outputs.tag }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
