@@ -88,6 +88,8 @@ Pour une distribution produite après ce changement, le fichier
 `releases/latest/SOURCE.txt` sur le site de téléchargement donne l’URL de
 l’archive `myeasytoolkit-source.tar.gz` qui correspond exactement à ses
 binaires. Le paquet Debian et les archives Unix conservent aussi cette URL.
+Sous Windows, lancez `myeasytoolkit --help` pour retrouver l’URL de votre
+version installée.
 Les archives GitHub et les paquets déjà publiés restent liés à leur propre
 révision et à leurs conditions de distribution.
 

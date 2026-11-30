@@ -8,6 +8,8 @@ apt-get -qq update
 apt-get -qq install -y --no-install-recommends apt-utils ca-certificates curl dpkg-dev gnupg openssl python3
 ln -s /source/packaging packaging
 ln -s /source/installers installers
+ln -s /source/LICENSE LICENSE
+ln -s /source/THIRD-PARTY.md THIRD-PARTY.md
 
 work="$(mktemp -d)"
 export GNUPGHOME="$work/gnupg"
@@ -43,7 +45,10 @@ esac
 CLI
 chmod 755 "$payload/usr/bin/$name"
 printf 'Documentation MyEasyToolkit de test\n' > "$payload/usr/share/doc/$name/README.md"
-(cd "$payload" && md5sum usr/bin/myeasytoolkit usr/share/doc/myeasytoolkit/README.md > DEBIAN/md5sums)
+for doc in copyright THIRD-PARTY.md SOURCE.txt; do
+  printf 'Documentation %s\n' "$doc" > "$payload/usr/share/doc/$name/$doc"
+done
+(cd "$payload" && md5sum usr/bin/myeasytoolkit usr/share/doc/myeasytoolkit/* > DEBIAN/md5sums)
 for arch in amd64 arm64; do
   printf 'Package: %s\nVersion: 1.2.3\nArchitecture: %s\nMaintainer: Test\nDepends: bash, ca-certificates, libc6\nDescription: Fixture\n' "$name" "$arch" > "$payload/DEBIAN/control"
   dpkg-deb --build --root-owner-group "$payload" "$inputs/${name}_1.2.3_$arch.deb"
@@ -167,11 +172,22 @@ bash "$repair_script"
 test -x /usr/bin/myeasytoolkit
 test -s "/var/lib/dpkg/info/$name.md5sums"
 
-# Minimal images may deliberately omit the packaged README.
+# Minimal images may deliberately omit docs, retaining only copyright.
 filter=/etc/dpkg/dpkg.cfg.d/90-myeasytoolkit-fixture
-printf 'path-exclude=/usr/share/doc/myeasytoolkit/README.md\n' > "$filter"
+printf 'path-exclude=/usr/share/doc/myeasytoolkit/*\npath-include=/usr/share/doc/myeasytoolkit/copyright\n' > "$filter"
 bash "$install_script"
-test ! -e "/usr/share/doc/$name/README.md"
+for doc in README.md THIRD-PARTY.md SOURCE.txt; do
+  test ! -e "/usr/share/doc/$name/$doc"
+done
+test -f "/usr/share/doc/$name/copyright"
+python3 - <<'PYTEST'
+import importlib.util
+
+spec = importlib.util.spec_from_file_location('maint', '/source/installers/apt-maintenance.py')
+maint = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(maint)
+assert maint.verified(maint.APP), "dpkg exclusions must not trigger a repair"
+PYTEST
 bash "$repair_script"
 rm "$filter"
 

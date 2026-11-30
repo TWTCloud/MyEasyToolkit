@@ -26,6 +26,8 @@ SOURCE = Path('/etc/apt/sources.list.d/myeasytoolkit.list')
 KEY = Path('/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg')
 BINARY = Path('/usr/bin/myeasytoolkit')
 README = Path('/usr/share/doc/myeasytoolkit/README.md')
+PACKAGE_DOCS = (README, README.with_name('copyright'), README.with_name('THIRD-PARTY.md'),
+                README.with_name('SOURCE.txt'))
 JOURNAL = Path('/var/lib/myeasytoolkit-apt-removal.json')
 STATUS = Path('/var/lib/dpkg/status')
 LISTS = Path('/var/lib/apt/lists')
@@ -316,7 +318,7 @@ def package_payload(package):
     return [path for path, owner in PAYLOAD.items() if owner == package]
 
 
-def readme_excluded():
+def documentation_excluded(document):
     config = Path('/etc/dpkg')
     snippets = sorted(path for path in (config / 'dpkg.cfg.d').glob('*')
                       if re.fullmatch(r'[0-9A-Za-z_-]+', path.name))
@@ -328,14 +330,14 @@ def readme_excluded():
             continue
         for line in path.read_text().splitlines():
             rule = re.fullmatch(r'path-(exclude|include)\s*(?:=\s*|\s+)(.+)', line.strip())
-            if rule and fnmatchcase(str(README), rule[2].strip("'").strip('"')):
+            if rule and fnmatchcase(str(document), rule[2].strip("'").strip('"')):
                 excluded = rule[1] == 'exclude'
     return excluded
 
 
 def installed_payload(package):
     paths = package_payload(package)
-    if package == APP and not README.exists() and readme_excluded():
+    if package == APP and not README.exists() and documentation_excluded(README):
         # The CLI and keyring are required regardless of dpkg's path filters.
         paths.remove(README)
     return paths
@@ -353,12 +355,17 @@ def verified(package):
     if not all(str(path.relative_to('/')) in names for path in paths):
         return False
     problems = output('dpkg', '--verify', package).splitlines()
-    return not any(
-        not re.match(r'^.{9}\s+c\s', line)
-        and not (package == APP and README not in paths
-                 and re.match(r'^missing\s+' + re.escape(str(README)) + r'(?:\s|$)', line))
-        for line in problems
-    )
+    excluded_docs = {
+        str(path) for path in PACKAGE_DOCS
+        if package == APP and not path.exists() and documentation_excluded(path)
+    }
+    for line in problems:
+        if re.match(r'^.{9}\s+c\s', line):
+            continue
+        missing = re.match(r'^missing\s+(\S+)', line)
+        if not missing or missing[1] not in excluded_docs:
+            return False
+    return True
 
 
 def archive_payload(work, archive, package):
