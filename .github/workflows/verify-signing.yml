@@ -23,5 +23,5 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n "$GH_TOKEN" ]] || { echo 'Secret PACKAGES_MYEASYTOOLKIT_COM absent.' >&2; exit 1; }
-          state="$(gh api repos/williamboglietti/MyEasyToolkit.com/actions/workflows/deploy.yml --jq '.state')"
+          state="$(gh api repos/TWTCloud/MyEasyToolkit.com/actions/workflows/deploy.yml --jq '.state')"
           [[ "$state" == active ]] || { echo 'Workflow de déploiement du site indisponible.' >&2; exit 1; }
