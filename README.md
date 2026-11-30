@@ -1,44 +1,43 @@
 # MyEasyToolkit
 
-Navigateur de scripts dans le terminal, utilisable au clavier et à la souris lorsque le terminal le permet. Au démarrage, le dossier courant est affiché. Choisissez une source en haut de l’écran :
+[Version française](README.fr.md)
 
-- **Local** : parcourez les fichiers de votre machine, à partir du dossier dans lequel vous avez lancé l’outil.
-- **HTTP** : saisissez l’adresse de votre index HTTP(S) de type Apache. L’adresse préremplie peut être modifiée pour utiliser `http://` si nécessaire.
-- **GitHub** : saisissez l’adresse d’un dépôt public, par exemple `https://github.com/community-scripts/ProxmoxVE`. La navigation utilise la branche par défaut. Les dépôts privés et les liens vers une branche ou un sous-dossier ne sont pas encore pris en charge ; GitHub limite également les requêtes non authentifiées et les listes de dossiers à 1 000 éléments.
+MyEasyToolkit is an interactive terminal browser for finding and running Bash and PowerShell scripts. Point it at a local directory, an HTTP(S) index, or a public GitHub repository.
 
-```bash
+The public installation site is the supported way to install MyEasyToolkit. GitHub Releases contains signed distribution bundles marked as pre-releases for the publishing pipeline.
+
+## Quick start
+
+1. Follow the [installation guide](https://www.myeasytoolkit.com/en) for your platform.
+2. Run `myeasytoolkit` and choose **Local**, **HTTP**, or **GitHub**.
+3. Open and review the script’s code at its source. Then select the script in MyEasyToolkit and confirm execution.
+
+```sh
 myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 ```
 
-Au démarrage, la sélection est placée sur les sources : utilisez les flèches gauche et droite puis Entrée pour choisir, ou la flèche bas pour rejoindre les fichiers. Depuis le premier fichier, la flèche haut revient aux sources ; Tab permet également de passer d’une zone à l’autre. Vous pouvez aussi cliquer sur une source ou utiliser les touches `1`, `2` et `3`. Cliquez sur un élément ou naviguez avec les flèches et Entrée ; Retour arrière remonte, `r` actualise et `q` quitte. Dans les champs de saisie, les flèches déplacent le curseur, Début/Fin rejoignent les extrémités et le collage du terminal est pris en charge. Une erreur de connexion laisse l’adresse modifiable.
+Use the arrow keys and Enter to navigate, Space to select several scripts, and `q` to quit. Mouse support depends on the terminal. The built-in console shows script output and accepts input.
 
-Pour parcourir les zones sans souris, utilisez `Tab` pour passer des sources à l’adresse distante, au filtre, aux fichiers, puis aux commandes. Dans la zone des commandes, utilisez les flèches gauche/droite pour choisir une action et Entrée pour l’activer. `Maj` + `Tab` revient en arrière. Dans les confirmations, les flèches gauche/droite ou `Tab` choisissent un bouton et Entrée confirme ; `Échap` annule. Pour une liste de scripts, les flèches haut/bas parcourent la liste et la case « Arrêter si erreur » est accessible parmi les choix. Dans les champs d’adresse et de connexion, `Tab` rejoint les boutons sans empêcher les flèches de déplacer le curseur dans le texte. Dans un dépôt distant, `o` permet de modifier l’adresse actuelle.
+![MyEasyToolkit 0.1.7 browsing an example folder in the terminal](docs/images/myeasytoolkit-terminal.png)
 
-Des symboles distinguent les dossiers, scripts et autres fichiers. Leur apparence dépend de la police et du terminal ; s’ils ne s’affichent pas correctement, appuyez sur `i` pour revenir aux repères `[D]`, `[S]` et `[F]`. La variable `MYEASYTOOLKIT_ASCII=1` démarre directement avec ces repères. L’interface utilise les couleurs par défaut du terminal et une inversion vidéo pour la sélection, afin de fonctionner avec les thèmes clairs comme sombres.
+## Platforms and limits
 
-Par défaut, seuls les dossiers et les scripts dont l’interpréteur est détecté sont affichés : Bash pour `.sh`, PowerShell pour `.ps1`. Le filtre vérifie la présence de l’interpréteur, pas la compatibilité réelle des commandes du script avec votre système. Cliquez sur « Tous » ou appuyez sur `t` pour afficher les autres fichiers ; `.htaccess` et `.htpasswd` restent masqués. Seuls les scripts `.sh` et `.ps1` peuvent être lancés.
+| Platform | Installation |
+| --- | --- |
+| Debian and Ubuntu, amd64 / arm64 | [Signed APT installation, repair, and removal](docs/installation-apt.md) |
+| macOS and Windows, amd64 / arm64 | [Platform instructions](https://www.myeasytoolkit.com/en) |
 
-Un fichier texte UTF-8 peut décrire un script : placez `sauvegarde.txt` à côté de `sauvegarde.sh` (ou `sauvegarde.ps1`). La première ligne non vide sert de résumé dans la liste lorsque la place le permet ; le panneau Description affiche le texte complet. Sélectionnez une ligne au clavier ou cliquez dessus, puis faites défiler le panneau avec la molette, les boutons fléchés ou `Page précédente` / `Page suivante`. Le fichier texte doit apparaître dans le même dossier de l’index HTTP ou du dépôt GitHub. Sa lecture se fait en arrière-plan et sa taille est limitée à 32 Kio ; le texte est affiché, jamais exécuté. Son contenu vient du dépôt et peut être trompeur : vérifiez le script avant de le lancer.
+Bash is required for `.sh` scripts and PowerShell for `.ps1` scripts. GitHub browsing uses the default branch of a public repository. GitHub rate limits apply. Remote scripts run with your account's permissions after confirmation. Only run code you have reviewed and trust. Use HTTPS for protected HTTP indexes.
 
-Pour lancer plusieurs scripts, cliquez sur leur case ou utilisez Espace. Le numéro indique leur ordre d’exécution ; désélectionner puis sélectionner à nouveau un script le place à la fin. La sélection est conservée en changeant de dossier ou de source. Cliquez sur « Lancer » ou appuyez sur `x` pour vérifier la liste et confirmer son exécution ; les flèches ou la molette permettent de parcourir une longue liste. « Vider » ou `c` efface la sélection.
+See the [detailed usage guide in French](docs/usage.fr.md) for filters, keyboard shortcuts, and batch execution.
 
-L’option « Arrêter si erreur » est activée par défaut ; cliquez dessus ou utilisez `e` pour la modifier. Un code de sortie non nul, un échec de démarrage ou de téléchargement interrompt alors la série. Si l’option est désactivée, les scripts suivants sont lancés malgré l’erreur. Le résultat indique le nombre d’échecs ; la sélection reste disponible après l’exécution. L’annulation d’une demande d’authentification interrompt la série.
+## Support and development
 
-Les scripts `.sh` et `.ps1` ne sont exécutés qu’après confirmation, avec les droits de l’utilisateur courant. Les scripts locaux sont exécutés depuis leur emplacement d’origine ; les scripts distants sont téléchargés individuellement. Un script distant qui dépend d’autres fichiers du dépôt doit les récupérer lui-même. Les scripts `.sh` nécessitent Bash et les scripts `.ps1` nécessitent PowerShell.
+- Ask for help or report a bug in [GitHub Issues](https://github.com/TWTCloud/MyEasyToolkit/issues).
+- Follow the [security policy](SECURITY.md) for private vulnerability reports.
+- See [Contributing](CONTRIBUTING.md) for local development and tests.
 
-La sortie du script s’affiche dans une console intégrée, qui accepte aussi les réponses au clavier. À la fin, consultez la sortie puis appuyez sur Entrée ou cliquez pour revenir ; utilisez la molette ou Page précédente / Page suivante pour parcourir l’historique. Pendant l’exécution, Maj + Page précédente / Page suivante permet de le parcourir sans transmettre ces touches au script. L’historique est limité à 10 000 lignes et reste uniquement en mémoire jusqu’au retour. Pour une série, la console reste affichée à la fin du dernier script et si une erreur interrompt la série ; lorsque l’arrêt sur erreur est désactivé, la sortie d’un script précédent est remplacée par celle du suivant.
+## License
 
-Sur Windows, les scripts `.ps1` confirmés sont lancés avec une politique d’exécution `Bypass` limitée au processus PowerShell du script. L’outil ne modifie pas la politique enregistrée pour l’utilisateur ou la machine ; une stratégie de groupe peut toutefois imposer une politique prioritaire.
-
-Pour les dépôts HTTP protégés, les identifiants Basic sont demandés lors d’une réponse 401, restent en mémoire pendant la session et ne sont envoyés qu’en HTTPS (sauf sur localhost pour les tests).
-
-## Développement
-
-```bash
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-cargo run
-```
-
-Sous Linux, `bash packaging/build-deb.sh` construit un paquet dans `dist/`. La CI produit des paquets Debian statiques pour amd64 et arm64. La préparation des installateurs, du dépôt APT signé et du transfert vers le site est décrite dans [docs/distribution.md](docs/distribution.md). La publication nécessite la configuration des accès et de la clé de signature.
+Licensing for the project code is under review. See the repository for the current licensing terms before reusing code or redistributing builds. Third-party components retain their respective licenses.
