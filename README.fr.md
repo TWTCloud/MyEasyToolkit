@@ -1,0 +1,41 @@
+# MyEasyToolkit
+
+[English version](README.md)
+
+MyEasyToolkit permet de trouver, de lire et de lancer des scripts Bash et PowerShell dans le terminal. Indiquez un dossier local, un index HTTP(S) ou un dépôt GitHub public.
+
+Le site public fournit les instructions d’installation. Les préversions GitHub contiennent les archives de distribution signées destinées à la chaîne de publication.
+
+## Démarrage
+
+1. Suivez le [guide d’installation](https://www.myeasytoolkit.com/fr) de votre plateforme.
+2. Lancez `myeasytoolkit`, puis choisissez **Local**, **HTTP** ou **GitHub**.
+3. Sélectionnez un script et relisez-le avant de confirmer son exécution.
+
+```sh
+myeasytoolkit
+myeasytoolkit https://github.com/community-scripts/ProxmoxVE
+```
+
+Naviguez avec les flèches et Entrée, sélectionnez plusieurs scripts avec Espace et quittez avec `q`. La prise en charge de la souris dépend du terminal. La console intégrée affiche la sortie des scripts et accepte les saisies.
+
+## Plateformes et limites
+
+| Plateforme | Installation |
+| --- | --- |
+| Debian et Ubuntu, amd64 / arm64 | [Installation APT signée, réparation et désinstallation](docs/installation-apt.md) |
+| macOS et Windows, amd64 / arm64 | [Instructions par plateforme](https://www.myeasytoolkit.com/fr) |
+
+Bash est nécessaire pour les scripts `.sh` et PowerShell pour les scripts `.ps1`. La navigation sur GitHub utilise la branche par défaut d’un dépôt public et reste soumise aux limites de l’API. Les scripts distants s’exécutent avec les droits de votre compte après confirmation. Relisez les scripts et vérifiez leur provenance avant de les exécuter. Utilisez HTTPS pour les index HTTP protégés.
+
+Le [guide d’utilisation détaillé](docs/usage.fr.md) couvre les filtres, les raccourcis et l’exécution en série.
+
+## Aide et développement
+
+- Demandez de l’aide ou signalez un bug dans les [issues GitHub](https://github.com/TWTCloud/MyEasyToolkit/issues).
+- Suivez la [politique de sécurité](SECURITY.md) pour signaler une vulnérabilité en privé.
+- Consultez le [guide de contribution](CONTRIBUTING.md) pour le développement et les tests.
+
+## Licence
+
+La licence du code du projet est en cours de vérification. Consultez les conditions en vigueur dans le dépôt avant de réutiliser le code ou de redistribuer les binaires. Les composants tiers conservent leurs licences respectives.
