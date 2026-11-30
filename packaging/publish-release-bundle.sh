@@ -4,7 +4,7 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?}" "${RELEASE_TAG:?}" "${RELEASE_REVISION:?}"
 assets=(distribution.tar.gz distribution.tar.gz.sig myeasytoolkit-source.tar.gz)
 view=(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
-      --json tagName,targetCommitish,isDraft,isPrerelease,assets)
+      --json 'tagName,targetCommitish,isDraft,isPrerelease,assets')
 
 if ! metadata="$("${view[@]}")"; then
   gh release create "$RELEASE_TAG" "${assets[@]}" \
