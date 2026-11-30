@@ -19,6 +19,8 @@ myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 
 Use the arrow keys and Enter to navigate, Space to select several scripts, and `q` to quit. Mouse support depends on the terminal. The built-in console shows script output and accepts input.
 
+![MyEasyToolkit 0.1.7 browsing an example folder in the terminal](docs/images/myeasytoolkit-terminal.png)
+
 ## Platforms and limits
 
 | Platform | Installation |

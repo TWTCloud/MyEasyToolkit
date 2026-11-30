@@ -19,6 +19,8 @@ myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 
 Naviguez avec les flèches et Entrée, sélectionnez plusieurs scripts avec Espace et quittez avec `q`. La prise en charge de la souris dépend du terminal. La console intégrée affiche la sortie des scripts et accepte les saisies.
 
+![MyEasyToolkit 0.1.7 parcourt un dossier d’exemple dans le terminal](docs/images/myeasytoolkit-terminal.png)
+
 ## Plateformes et limites
 
 | Plateforme | Installation |
