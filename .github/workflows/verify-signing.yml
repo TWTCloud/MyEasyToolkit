@@ -1,6 +1,15 @@
 name: Verify distribution signing key
 on:
   workflow_dispatch:
+    inputs:
+      verify_site_dispatch:
+        description: Verify dispatch access on www with the deployment job skipped
+        type: boolean
+        default: false
+      site_www_sha:
+        description: Expected www commit reviewed before the optional dispatch check
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -25,3 +34,32 @@ jobs:
           [[ -n "$GH_TOKEN" ]] || { echo 'Secret PACKAGES_MYEASYTOOLKIT_COM absent.' >&2; exit 1; }
           state="$(gh api repos/TWTCloud/MyEasyToolkit.com/actions/workflows/deploy.yml --jq '.state')"
           [[ "$state" == active ]] || { echo 'Workflow de déploiement du site indisponible.' >&2; exit 1; }
+      - name: Verify site dispatch without publishing
+        if: inputs.verify_site_dispatch
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
+          EXPECTED_SITE_WWW_SHA: ${{ inputs.site_www_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflow="repos/TWTCloud/MyEasyToolkit.com/actions/workflows/deploy.yml"
+          [[ "$EXPECTED_SITE_WWW_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'SHA www attendu absent ou invalide.' >&2; exit 1; }
+          # www skips the only deployment job. An invalid tag also blocks bundle download.
+          dispatch="$(jq -n '{ref:"www",inputs:{release_tag:"dispatch-access-check-no-publication"}}' | \
+            gh api --method POST "$workflow/dispatches" -H 'X-GitHub-Api-Version: 2026-03-10' --input -)"
+          run_id="$(jq -er '.workflow_run_id | select(type == "number")' <<< "$dispatch")"
+          [[ "$run_id" =~ ^[0-9]+$ ]] || { echo 'Identifiant de recette absent ou invalide.' >&2; exit 1; }
+          for _ in {1..30}; do
+            run="$(gh api "repos/TWTCloud/MyEasyToolkit.com/actions/runs/$run_id")"
+            jq -e --arg sha "$EXPECTED_SITE_WWW_SHA" \
+              '.event == "workflow_dispatch" and .head_branch == "www" and .head_sha == $sha' <<< "$run" >/dev/null
+            if [[ "$(jq -r '.status' <<< "$run")" == completed ]]; then
+              gh api "repos/TWTCloud/MyEasyToolkit.com/actions/runs/$run_id/jobs" | \
+                jq -e '.total_count == 1 and (.jobs | length) == 1 and .jobs[0].name == "deploy" and .jobs[0].conclusion == "skipped" and ((.jobs[0].steps // []) | length) == 0' >/dev/null
+              printf 'Dispatch autorisé ; job de publication ignoré : %s\n' "$(jq -r '.html_url' <<< "$run")"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "La recette sans publication ne s'est pas terminée dans le délai prévu." >&2
+          exit 1
