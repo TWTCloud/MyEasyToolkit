@@ -49,13 +49,25 @@ jobs:
             gh api --method POST "$workflow/dispatches" -H 'X-GitHub-Api-Version: 2026-03-10' --input -)"
           run_id="$(jq -er '.workflow_run_id | select(type == "number")' <<< "$dispatch")"
           [[ "$run_id" =~ ^[0-9]+$ ]] || { echo 'Identifiant de recette absent ou invalide.' >&2; exit 1; }
+          printf 'Run de recette créé : %s\n' "$run_id"
+          api_error="$(mktemp)"
+          trap 'rm -f "$api_error"' EXIT
           for _ in {1..30}; do
-            run="$(gh api "repos/TWTCloud/MyEasyToolkit.com/actions/runs/$run_id")"
+            # Newly created runs and their jobs can briefly return 404.
+            if ! run="$(gh api "repos/TWTCloud/MyEasyToolkit.com/actions/runs/$run_id" 2>"$api_error")"; then
+              [[ "$(<"$api_error")" == *'(HTTP 404)'* ]] || { cat "$api_error" >&2; exit 1; }
+              sleep 2
+              continue
+            fi
             jq -e --arg sha "$EXPECTED_SITE_WWW_SHA" \
               '.event == "workflow_dispatch" and .head_branch == "www" and .head_sha == $sha' <<< "$run" >/dev/null
             if [[ "$(jq -r '.status' <<< "$run")" == completed ]]; then
-              gh api "repos/TWTCloud/MyEasyToolkit.com/actions/runs/$run_id/jobs" | \
-                jq -e '.total_count == 1 and (.jobs | length) == 1 and .jobs[0].name == "deploy" and .jobs[0].conclusion == "skipped" and ((.jobs[0].steps // []) | length) == 0' >/dev/null
+              if ! jobs="$(gh api "repos/TWTCloud/MyEasyToolkit.com/actions/runs/$run_id/jobs" 2>"$api_error")"; then
+                [[ "$(<"$api_error")" == *'(HTTP 404)'* ]] || { cat "$api_error" >&2; exit 1; }
+                sleep 2
+                continue
+              fi
+              jq -e '.total_count == 1 and (.jobs | length) == 1 and .jobs[0].name == "deploy" and .jobs[0].conclusion == "skipped" and ((.jobs[0].steps // []) | length) == 0' <<< "$jobs" >/dev/null
               printf 'Dispatch autorisé ; job de publication ignoré : %s\n' "$(jq -r '.html_url' <<< "$run")"
               exit 0
             fi
