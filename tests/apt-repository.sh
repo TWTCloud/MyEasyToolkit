@@ -147,7 +147,12 @@ if bash packaging/stage-release.sh "$work_dir/release-input" "$work_dir/staged-p
 fi
 rotation_package=("$work_dir/staged-rotation/apt/pool/main/m/myeasytoolkit-archive-keyring/"*.deb)
 dpkg-deb -x "${rotation_package[0]}" "$work_dir/staged-keyring"
-cmp "$work_dir/rotation-keyring.gpg" "$work_dir/staged-keyring/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg"
+staged_rotation_key="$work_dir/staged-keyring/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg"
+for keyring in "$work_dir/rotation-keyring.gpg" "$staged_rotation_key"; do
+  gpg --batch --with-colons --show-keys "$keyring" |
+    awk -F: '$1 == "fpr" { print $10 }' | LC_ALL=C sort > "$keyring.fingerprints"
+done
+cmp "$work_dir/rotation-keyring.gpg.fingerprints" "$staged_rotation_key.fingerprints"
 # Une machine ayant reçu le trousseau transitoire accepte la nouvelle clé ;
 # une machine qui ne connaît que l'ancienne ne doit pas l'accepter.
 gpg --batch --pinentry-mode loopback --passphrase-file "$MET_GPG_PASSPHRASE_FILE" --import "$work_dir/next-signing-key.gpg"
@@ -157,7 +162,7 @@ if update_test_apt > "$work_dir/old-key.log" 2>&1 && ! grep -q 'NO_PUBKEY' "$wor
   echo 'La nouvelle signature ne doit pas être acceptée avec la seule ancienne clé.' >&2; exit 1
 fi
 grep -q 'NO_PUBKEY' "$work_dir/old-key.log"
-printf 'deb [arch=%s signed-by=%s] file:%s stable main\n' "$arch" "$work_dir/rotation-keyring.gpg" "$work_dir/new-repo" > "$work_dir/sources.list"
+printf 'deb [arch=%s signed-by=%s] file:%s stable main\n' "$arch" "$staged_rotation_key" "$work_dir/new-repo" > "$work_dir/sources.list"
 update_test_apt > "$work_dir/rotation-update.log" 2>&1
 if grep -q 'NO_PUBKEY' "$work_dir/rotation-update.log"; then
   echo 'Le trousseau de transition doit accepter la nouvelle signature.' >&2; exit 1
