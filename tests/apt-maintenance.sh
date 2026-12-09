@@ -9,16 +9,19 @@ test "$VERSION_ID" = 13
 printf '%s\n' "$PRETTY_NAME"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
-apt-get -qq install -y --no-install-recommends ca-certificates curl python3
+apt-get -qq install -y --no-install-recommends ca-certificates curl python3 sudo
 test -x /usr/bin/sqv
 test -z "$(command -v gpgv)"
 test ! -e /usr/bin/myeasytoolkit
 echo 'gpgv absent avant installation.'
 
-curl -fsSL https://myeasytoolkit.com/install.sh | bash
+useradd --create-home --shell /bin/bash met-test
+printf '%s\n' 'met-test ALL=(root) NOPASSWD: /usr/bin/python3' > /etc/sudoers.d/met-test
+chmod 0440 /etc/sudoers.d/met-test
+runuser -u met-test -- bash -o pipefail -c 'curl -fsSL https://myeasytoolkit.com/install.sh | bash'
 
 test -z "$(command -v gpgv)"
-version="$(myeasytoolkit --version)"
+version="$(runuser -u met-test -- myeasytoolkit --version)"
 printf '%s\n' "$version"
 test "$version" = 'myeasytoolkit 0.1.8'
 for package in myeasytoolkit myeasytoolkit-archive-keyring; do
