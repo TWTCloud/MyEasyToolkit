@@ -5,7 +5,7 @@ set -euo pipefail
 test -f /.dockerenv
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
-apt-get -qq install -y --no-install-recommends apt-utils ca-certificates curl dpkg-dev gnupg openssl python3
+apt-get -qq install -y --no-install-recommends apt-utils ca-certificates curl dpkg-dev gnupg gpgv openssl python3
 ln -s /source/packaging packaging
 ln -s /source/installers installers
 ln -s /source/LICENSE LICENSE
@@ -75,14 +75,25 @@ openssl req -new -newkey rsa:2048 -nodes -x509 -days 1 -subj "/CN=$host" \
 update-ca-certificates >/dev/null
 printf '127.0.0.1 %s\n' "$host" >> /etc/hosts
 python3 - "$work" <<'PY' &
+from contextlib import suppress
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
 import sys
 
+
+class FixtureServer(ThreadingHTTPServer):
+    def shutdown_request(self, request):
+        # APT 3 expects a TLS close_notify before the TCP connection closes.
+        request.settimeout(2)
+        with suppress(OSError):
+            request.unwrap()
+        super().shutdown_request(request)
+
+
 work = Path(sys.argv[1])
-server = ThreadingHTTPServer(('127.0.0.1', 443), partial(SimpleHTTPRequestHandler, directory=work / 'dist'))
+server = FixtureServer(('127.0.0.1', 443), partial(SimpleHTTPRequestHandler, directory=work / 'dist'))
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain('/usr/local/share/ca-certificates/met-fixture.crt', work / 'tls/key')
 server.socket = tls.wrap_socket(server.socket, server_side=True)
@@ -98,6 +109,17 @@ done
 install_script="$work/dist/install.sh"
 repair_script="$work/dist/releases/repair.sh"
 uninstall_script="$work/dist/releases/uninstall.sh"
+
+# Packaging uses gpgv to build the fixture. The Debian 13 client uses APT's sqv backend.
+if [[ "${1:-}" == debian:13 ]]; then
+  mv "$(command -v gpgv)" "$work/gpgv"
+  if command -v gpgv; then
+    echo 'gpgv doit être absent de la recette Debian 13.' >&2
+    exit 1
+  fi
+  echo 'Recette Debian 13 sans gpgv.'
+fi
+
 cp "$work/key-0.gpg" "$key"
 printf 'deb [signed-by=%s] https://%s/apt stable main\n' "$key" "$host" > "$source"
 if apt-get -o "Dir::Etc::sourcelist=$source" -o Dir::Etc::sourceparts=- -o APT::Update::Error-Mode=any update; then
@@ -139,7 +161,7 @@ expect_failure bash "$install_script"
 cmp "$key" "$work/public.gpg"
 cp "$work/InRelease" "$release"
 
-# A valid signature by a different subkey under the same primary is refused.
+# APT refuses signatures from keys absent from the source's keyring.
 gpg --batch --yes --local-user "${subkeys[1]}!" --output "$release" --clearsign "${release%/*}/Release"
 expect_failure bash "$install_script"
 cmp "$key" "$work/public.gpg"
@@ -205,7 +227,7 @@ test "$(dpkg-query -W -f='${Version}' "$ring")" = 3.0
 cp "$work/key-0.gpg" "$key"
 rm "$source"
 cp "$work/key-0.gpg" "$work/previous"
-python3 - "$work" "$primary" "${subkeys[2]}" <<'PY'
+python3 - "$work" <<'PY'
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -222,7 +244,7 @@ def fail_on_system_update(*args, **kwargs):
     return run(*args, **kwargs)
 maint.run = fail_on_system_update
 try:
-    maint.maintain('install', 'https://packages.myeasytoolkit.com', *sys.argv[2:],
+    maint.maintain('install', 'https://packages.myeasytoolkit.com',
                    maint.digest(work / 'public.gpg'), subprocess.check_output(['dpkg', '--print-architecture'], text=True).strip())
 except RuntimeError as error:
     assert str(error) == 'fixture de rollback', error

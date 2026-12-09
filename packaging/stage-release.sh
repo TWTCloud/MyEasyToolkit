@@ -107,7 +107,7 @@ for arch in amd64 arm64; do
   (cd "$output_dir/releases/latest" && sha256sum "$(basename "$asset")" > "$(basename "$asset").sha256")
 done
 # Embed the same maintenance code in each public command. All three scripts
-# travel with the signed repository and its fingerprints in the release bundle.
+# travel with the signed repository and its public keyring in the release bundle.
 key_hash="$(sha256sum "$output_dir/apt/myeasytoolkit-archive-keyring.gpg" | cut -d ' ' -f1)"
 binary_hashes=()
 readme_hashes=()
@@ -125,7 +125,6 @@ render_installer() {
   local destination="$2"
   local IFS=,
   sed -e "s/__APT_MODE__/$mode/" \
-    -e "s/__APT_FINGERPRINT__/$fingerprint/" -e "s/__APT_SIGNER_FINGERPRINT__/$signer/" \
     -e "s/__APT_KEY_SHA256__/$key_hash/" \
     -e "s/__APT_BINARY_SHA256__/${binary_hashes[*]}/" -e "s/__APT_README_SHA256__/${readme_hashes[*]}/" \
     -e "/^__APT_MAINTENANCE__$/r installers/apt-maintenance.py" -e '/^__APT_MAINTENANCE__$/d' \

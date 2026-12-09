@@ -147,7 +147,12 @@ if bash packaging/stage-release.sh "$work_dir/release-input" "$work_dir/staged-p
 fi
 rotation_package=("$work_dir/staged-rotation/apt/pool/main/m/myeasytoolkit-archive-keyring/"*.deb)
 dpkg-deb -x "${rotation_package[0]}" "$work_dir/staged-keyring"
-cmp "$work_dir/rotation-keyring.gpg" "$work_dir/staged-keyring/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg"
+staged_rotation_key="$work_dir/staged-keyring/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg"
+for keyring in "$work_dir/rotation-keyring.gpg" "$staged_rotation_key"; do
+  gpg --batch --with-colons --show-keys "$keyring" |
+    awk -F: '$1 == "fpr" { print $10 }' | LC_ALL=C sort > "$keyring.fingerprints"
+done
+cmp "$work_dir/rotation-keyring.gpg.fingerprints" "$staged_rotation_key.fingerprints"
 # Une machine ayant reçu le trousseau transitoire accepte la nouvelle clé ;
 # une machine qui ne connaît que l'ancienne ne doit pas l'accepter.
 gpg --batch --pinentry-mode loopback --passphrase-file "$MET_GPG_PASSPHRASE_FILE" --import "$work_dir/next-signing-key.gpg"
@@ -157,15 +162,13 @@ if update_test_apt > "$work_dir/old-key.log" 2>&1 && ! grep -q 'NO_PUBKEY' "$wor
   echo 'La nouvelle signature ne doit pas être acceptée avec la seule ancienne clé.' >&2; exit 1
 fi
 grep -q 'NO_PUBKEY' "$work_dir/old-key.log"
-printf 'deb [arch=%s signed-by=%s] file:%s stable main\n' "$arch" "$work_dir/rotation-keyring.gpg" "$work_dir/new-repo" > "$work_dir/sources.list"
+printf 'deb [arch=%s signed-by=%s] file:%s stable main\n' "$arch" "$staged_rotation_key" "$work_dir/new-repo" > "$work_dir/sources.list"
 update_test_apt > "$work_dir/rotation-update.log" 2>&1
 if grep -q 'NO_PUBKEY' "$work_dir/rotation-update.log"; then
   echo 'Le trousseau de transition doit accepter la nouvelle signature.' >&2; exit 1
 fi
-grep -q "$fingerprint" "$work_dir/staged/install.sh"
-if grep -q '__APT_SIGNER_FINGERPRINT__' "$work_dir/staged/install.sh"; then
-  echo "Le signataire précis doit être incorporé à l'installateur." >&2; exit 1
-fi
+bootstrap_key_hash="$(sha256sum "$work_dir/staged/apt/myeasytoolkit-archive-keyring.gpg" | cut -d ' ' -f1)"
+grep -Fq "$bootstrap_key_hash" "$work_dir/staged/install.sh"
 bootstrap_signer="$(gpgv --status-fd 1 --keyring "$work_dir/staged/apt/myeasytoolkit-archive-keyring.gpg" "$work_dir/staged/apt/dists/stable/InRelease" 2>/dev/null | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $3 }')"
 bootstrap_subkeys="$(gpg --batch --with-colons --with-subkey-fingerprint --show-keys "$work_dir/staged/apt/myeasytoolkit-archive-keyring.gpg" | awk -F: '$1 == "sub" {s=1;next} s && $1 == "fpr" {print $10;s=0}')"
 [[ "$bootstrap_subkeys" == "$bootstrap_signer" ]]

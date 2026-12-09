@@ -12,7 +12,7 @@ if [[ "$(uname -s)" == Linux ]] && command -v apt-get >/dev/null; then
   root=()
   if [[ "$(id -u)" != 0 ]]; then root=(sudo --); fi
   exec "${root[@]}" /usr/bin/python3 -I - "$mode" "$base_url" \
-    '__APT_FINGERPRINT__' '__APT_SIGNER_FINGERPRINT__' '__APT_KEY_SHA256__' \
+    '__APT_KEY_SHA256__' \
     '__APT_BINARY_SHA256__' '__APT_README_SHA256__' <<'MET_APT_MAINTENANCE'
 __APT_MAINTENANCE__
 MET_APT_MAINTENANCE

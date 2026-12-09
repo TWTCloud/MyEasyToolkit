@@ -1,6 +1,6 @@
 # Installation, réparation et désinstallation APT
 
-Ces commandes concernent Debian et Ubuntu sur `amd64` et `arm64`. Elles utilisent Bash, Python 3, curl, les certificats CA du système et gpgv. Le lanceur demande les droits via `sudo` si nécessaire. Les trois commandes deviennent disponibles avec la publication de l’archive signée et du site de distribution.
+Ces commandes concernent Debian et Ubuntu sur `amd64` et `arm64`. Elles utilisent Bash, Python 3, curl et les certificats CA du système. Le lanceur demande les droits via `sudo` si nécessaire. Les trois commandes deviennent disponibles avec la publication de l’archive signée et du site de distribution.
 
 ## Installer ou rétablir le dépôt stable
 
@@ -8,14 +8,9 @@ Ces commandes concernent Debian et Ubuntu sur `amd64` et `arm64`. Elles utilisen
 curl -fsSL https://myeasytoolkit.com/install.sh | bash
 ```
 
-Une relance peut rétablir la source dédiée et remplacer un trousseau absent, illisible ou obsolète. Le lanceur utilise des listes APT neuves et vérifie un index signé datant de 90 jours au plus, ainsi que le champ `Valid-Until` lorsque le dépôt le publie. Les fichiers APT précédents sont rétablis si une erreur survient pendant leur remplacement. En cas d’installation de paquet interrompue, utilisez la commande de réparation.
+Une relance peut rétablir la source dédiée et remplacer un trousseau absent, illisible ou obsolète. APT vérifie l’index avec le trousseau indiqué par `Signed-By`. Le lanceur demande des listes neuves et limite la validité de l’index à 90 jours. APT applique aussi le champ `Valid-Until` lorsque le dépôt le publie. Les fichiers APT précédents sont rétablis si une erreur survient pendant leur remplacement. En cas d’installation de paquet interrompue, utilisez la commande de réparation.
 
-Les empreintes épinglées par la publication stable actuelle sont les suivantes.
-
-- Clé principale `3E484A3CC09A798022AEA0C01A91FD19F9E87AE7`
-- Sous-clé de signature `A0EF38D209213D2AB5761B814BBD7ACB126A6842`
-
-Comparez les empreintes à celles publiées par le projet via un canal de confiance indépendant pour auditer une rotation. APT utilise la source `/etc/apt/sources.list.d/myeasytoolkit.list` et le fichier `/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg`, géré par le paquet `myeasytoolkit-archive-keyring`.
+APT utilise la source `/etc/apt/sources.list.d/myeasytoolkit.list` et le fichier `/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg`, géré par le paquet `myeasytoolkit-archive-keyring`.
 
 ## Réparer une installation
 

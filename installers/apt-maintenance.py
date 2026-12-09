@@ -1,8 +1,6 @@
 """Maintain the dedicated stable APT installation of MyEasyToolkit."""
 
 import contextlib
-from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
 import fcntl
 from fnmatch import fnmatchcase
 import hashlib
@@ -32,7 +30,7 @@ JOURNAL = Path('/var/lib/myeasytoolkit-apt-removal.json')
 STATUS = Path('/var/lib/dpkg/status')
 LISTS = Path('/var/lib/apt/lists')
 ARCHIVES = Path('/var/cache/apt/archives')
-MAX_AGE = timedelta(days=90)
+MAX_AGE_SECONDS = 90 * 24 * 60 * 60
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}
 # These packages have no application state or maintainer scripts to clean up.
 PAYLOAD = {BINARY: APP, README: APP, KEY: RING}
@@ -221,57 +219,42 @@ def apt_options(source, lists):
         '-o', 'Acquire::AllowDowngradeToInsecureRepositories=false',
         '-o', 'APT::Get::AllowUnauthenticated=false', '-o', 'Acquire::Check-Date=true',
         '-o', 'Acquire::Check-Valid-Until=true',
-        '-o', f'Acquire::Max-ValidTime={int(MAX_AGE.total_seconds())}',
+        '-o', f'Acquire::Max-ValidTime={MAX_AGE_SECONDS}',
     )
 
 
-def verify_release(work, key, release, primary, signer):
-    clear = work / 'Release'
-    unlink(clear)
-    status = output('gpgv', '--homedir', work, '--status-fd', '1', '--keyring', key,
-                    '--output', clear, release)
-    signatures = [line.split() for line in status.splitlines() if line.startswith('[GNUPG:] VALIDSIG ')]
-    if (len(signatures) != 1 or signatures[0][2] != signer or signatures[0][-1] != primary
-            or re.search(r'\b(EXPKEYSIG|EXPSIG|REVKEYSIG|BADSIG|ERRSIG)\b', status)):
-        fail('La signature APT ne correspond pas aux empreintes officielles.')
-    fields = dict(re.findall(r'^([\w-]+): (.+)$', clear.read_text(), re.M))
-    if any(fields.get(name) != value for name, value in (
-        ('Origin', 'MyEasyToolkit'), ('Suite', 'stable'), ('Codename', 'stable'),
-    )):
-        fail('Identité ou canal inattendu dans l’index APT.')
-    now = datetime.now(timezone.utc)
-    date = parsedate_to_datetime(fields.get('Date', ''))
-    if date.tzinfo is None or not now - MAX_AGE <= date <= now + timedelta(seconds=10):
-        fail('Date de publication de l’index APT hors de la période acceptée.')
-    if 'Valid-Until' in fields:
-        expiry = parsedate_to_datetime(fields['Valid-Until'])
-        if expiry.tzinfo is None or now >= expiry:
-            fail('L’index APT a expiré.')
-
-
-def fetch_release(work, base, arch, primary, signer, key_hash):
-    if not all(re.fullmatch(pattern, value) for pattern, value in (
-        (r'[A-F0-9]{40}', primary), (r'[A-F0-9]{40}', signer), (r'[a-f0-9]{64}', key_hash),
-    )):
-        fail('Empreintes officielles manquantes dans le lanceur.')
-    key = work / KEY.name
-    run('curl', '-q', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
-        '--proto-redir', '=https', '--max-time', '60', '--max-filesize', '1048576',
-        '--output', key, base + '/apt/' + KEY.name)
-    if digest(key) != key_hash:
-        fail('Le trousseau téléchargé diffère du trousseau public officiel.')
-    key.chmod(0o644)
+def update_release(work, repo, arch, key):
     source = work / SOURCE.name
-    source.write_text(source_line(base + '/apt', arch, key))
+    source.write_text(source_line(repo, arch, key))
     lists = work / 'lists'
     lists.mkdir(mode=0o755)
     options = apt_options(source, lists)
     run('apt-get', *options, 'update')
-    indexes = list(lists.glob('*_InRelease'))
-    if len(indexes) != 1 or not list(lists.glob(f'*_binary-{arch}_Packages*')):
+    if len(list(lists.glob('*_InRelease'))) != 1 or not list(lists.glob(f'*_binary-{arch}_Packages*')):
         fail('Un index APT signé et les listes de paquets sont requis.')
-    verify_release(work, key, indexes[0], primary, signer)
-    return indexes[0], options
+    return options
+
+
+def fetch_release(work, repo, arch, key_hash):
+    if not re.fullmatch(r'[a-f0-9]{64}', key_hash):
+        fail('Somme de contrôle du trousseau officiel manquante dans le lanceur.')
+    key = work / KEY.name
+    run('curl', '-q', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
+        '--proto-redir', '=https', '--max-time', '60', '--max-filesize', '1048576',
+        '--output', key, repo + '/' + KEY.name)
+    if digest(key) != key_hash:
+        fail('Le trousseau téléchargé diffère du trousseau public officiel.')
+    key.chmod(0o644)
+    return update_release(work, repo, arch, key)
+
+
+def check_keyring(work, repo, arch, key, key_hash):
+    if digest(key) != key_hash:
+        # A transition keyring may differ from the one already accepted by APT.
+        with tempfile.TemporaryDirectory(dir=work) as directory:
+            candidate = Path(directory)
+            candidate.chmod(0o755)
+            update_release(candidate, repo, arch, key)
 
 
 class ArchiveUnavailable(RuntimeError):
@@ -413,7 +396,7 @@ def validate_payload():
         check_owner(path, package)
 
 
-def maintain(mode, base, primary, signer, key_hash, arch):
+def maintain(mode, base, key_hash, arch):
     repo = base + '/apt'
     before = configuration(repo)
     validate_payload()
@@ -422,7 +405,7 @@ def maintain(mode, base, primary, signer, key_hash, arch):
     with tempfile.TemporaryDirectory(prefix='myeasytoolkit-apt-', dir='/tmp') as directory:
         work = Path(directory)
         work.chmod(0o755)
-        release, options = fetch_release(work, base, arch, primary, signer, key_hash)
+        options = fetch_release(work, repo, arch, key_hash)
         print('Dépôt APT et signature vérifiés.', flush=True)
         dpkg_options = ('--force-confold',) if mode == 'repair' else ()
         with private_lock(STATUS.parent / 'lock-frontend', False):
@@ -452,7 +435,7 @@ def maintain(mode, base, primary, signer, key_hash, arch):
                     contents = archive_payload(work, archive, package)
                     if package == RING:
                         try:
-                            verify_release(work, contents[KEY], release, primary, signer)
+                            check_keyring(work, repo, arch, contents[KEY], key_hash)
                         except (RuntimeError, subprocess.CalledProcessError) as error:
                             raise ArchiveUnavailable('Version du trousseau antérieure à la rotation.') from error
                 except ArchiveUnavailable:
@@ -463,7 +446,7 @@ def maintain(mode, base, primary, signer, key_hash, arch):
                     archive = download(work, options, package, '', arch)
                     shutil.rmtree(work / ('payload-' + package), ignore_errors=True)
                     contents = archive_payload(work, archive, package)
-                    verify_release(work, contents[KEY], release, primary, signer)
+                    check_keyring(work, repo, arch, contents[KEY], key_hash)
                 packages[package] = archive
                 payload.update(contents)
             if before != configuration(repo):
@@ -487,7 +470,6 @@ def maintain(mode, base, primary, signer, key_hash, arch):
                     )
                     if package_state(package)[0] != 'i' or not intact:
                         fail(f'Intégrité ou configuration du paquet à vérifier. {package}')
-                verify_release(work, KEY, release, primary, signer)
                 if mode == 'repair':
                     version = output('runuser', '-u', 'nobody', '--', BINARY, '--version', timeout=15)
                     help_text = output('runuser', '-u', 'nobody', '--', BINARY, '--help', timeout=15)
@@ -635,7 +617,7 @@ def uninstall(repo, hashes):
 
 
 def main():
-    mode, base, primary, signer, key_hash, binary_hashes, readme_hashes = sys.argv[1:]
+    mode, base, key_hash, binary_hashes, readme_hashes = sys.argv[1:]
     if os.geteuid() != 0:
         fail('Cette opération APT nécessite les droits administrateur.')
     arch = output('dpkg', '--print-architecture')
@@ -648,7 +630,7 @@ def main():
         else:
             if managed_file(JOURNAL, mounts()):
                 fail('Une purge MyEasyToolkit est en cours. Relancez la désinstallation pour la terminer.')
-            maintain(mode, base, primary, signer, key_hash, arch)
+            maintain(mode, base, key_hash, arch)
 
 
 def interrupt(_number, _frame):
