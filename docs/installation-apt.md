@@ -1,6 +1,12 @@
 # Installation, réparation et désinstallation APT
 
-Ces commandes concernent Debian et Ubuntu sur `amd64` et `arm64`. Elles utilisent Bash, Python 3, curl, les certificats CA du système et gpgv. Le lanceur demande les droits via `sudo` si nécessaire. Les trois commandes deviennent disponibles avec la publication de l’archive signée et du site de distribution.
+Ces commandes concernent Debian et Ubuntu sur `amd64` et `arm64`. Elles utilisent Bash, Python 3, curl et les certificats CA du système. Le lanceur demande les droits via `sudo` si nécessaire. Les trois commandes deviennent disponibles avec la publication de l’archive signée et du site de distribution.
+
+L’installation et la réparation utilisent `gpgv` pour vérifier l’empreinte de la clé principale et celle de la sous-clé de signature. Sur une image Debian 13 minimale, APT peut vérifier les index avec `sqv` et `gpgv` peut être absent. Si la commande `gpgv` est introuvable, installez le paquet avant de lancer l’installation ou la réparation.
+
+```bash
+sudo apt-get install gpgv
+```
 
 ## Installer ou rétablir le dépôt stable
 

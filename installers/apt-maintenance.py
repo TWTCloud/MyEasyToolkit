@@ -414,6 +414,9 @@ def validate_payload():
 
 
 def maintain(mode, base, primary, signer, key_hash, arch):
+    if not shutil.which('gpgv', path=ENV['PATH']):
+        fail('gpgv est requis pour vérifier la signature du dépôt MyEasyToolkit. '
+             'Exécutez sudo apt-get install gpgv, puis relancez cette commande.')
     repo = base + '/apt'
     before = configuration(repo)
     validate_payload()

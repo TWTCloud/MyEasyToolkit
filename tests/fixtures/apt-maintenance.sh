@@ -5,7 +5,7 @@ set -euo pipefail
 test -f /.dockerenv
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
-apt-get -qq install -y --no-install-recommends apt-utils ca-certificates curl dpkg-dev gnupg openssl python3
+apt-get -qq install -y --no-install-recommends apt-utils ca-certificates curl dpkg-dev gnupg gpgv openssl python3
 ln -s /source/packaging packaging
 ln -s /source/installers installers
 ln -s /source/LICENSE LICENSE
@@ -98,6 +98,25 @@ done
 install_script="$work/dist/install.sh"
 repair_script="$work/dist/releases/repair.sh"
 uninstall_script="$work/dist/releases/uninstall.sh"
+
+# Run the published entry point without the standalone verifier.
+gpgv_path="$(command -v gpgv)"
+mv "$gpgv_path" "$work/gpgv"
+for launcher in "$install_script" "$repair_script"; do
+  if failure="$(bash "$launcher" 2>&1)"; then
+    echo "Le lanceur aurait dû signaler l’absence de gpgv. $launcher" >&2
+    exit 1
+  fi
+  if [[ "$failure" != 'Opération APT MyEasyToolkit interrompue. gpgv est requis '* ||
+        "$failure" != *'sudo apt-get install gpgv'* || "$failure" == *$'\n'* ]]; then
+    printf '%s\n' "$failure" >&2
+    exit 1
+  fi
+done
+mv "$work/gpgv" "$gpgv_path"
+test ! -e "$key"
+test ! -e "$source"
+
 cp "$work/key-0.gpg" "$key"
 printf 'deb [signed-by=%s] https://%s/apt stable main\n' "$key" "$host" > "$source"
 if apt-get -o "Dir::Etc::sourcelist=$source" -o Dir::Etc::sourceparts=- -o APT::Update::Error-Mode=any update; then
