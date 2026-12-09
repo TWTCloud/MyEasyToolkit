@@ -162,10 +162,8 @@ update_test_apt > "$work_dir/rotation-update.log" 2>&1
 if grep -q 'NO_PUBKEY' "$work_dir/rotation-update.log"; then
   echo 'Le trousseau de transition doit accepter la nouvelle signature.' >&2; exit 1
 fi
-grep -q "$fingerprint" "$work_dir/staged/install.sh"
-if grep -q '__APT_SIGNER_FINGERPRINT__' "$work_dir/staged/install.sh"; then
-  echo "Le signataire précis doit être incorporé à l'installateur." >&2; exit 1
-fi
+bootstrap_key_hash="$(sha256sum "$work_dir/staged/apt/myeasytoolkit-archive-keyring.gpg" | cut -d ' ' -f1)"
+grep -Fq "$bootstrap_key_hash" "$work_dir/staged/install.sh"
 bootstrap_signer="$(gpgv --status-fd 1 --keyring "$work_dir/staged/apt/myeasytoolkit-archive-keyring.gpg" "$work_dir/staged/apt/dists/stable/InRelease" 2>/dev/null | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $3 }')"
 bootstrap_subkeys="$(gpg --batch --with-colons --with-subkey-fingerprint --show-keys "$work_dir/staged/apt/myeasytoolkit-archive-keyring.gpg" | awk -F: '$1 == "sub" {s=1;next} s && $1 == "fpr" {print $10;s=0}')"
 [[ "$bootstrap_subkeys" == "$bootstrap_signer" ]]

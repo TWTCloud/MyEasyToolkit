@@ -22,7 +22,7 @@ gh secret set APT_SIGNING_PASSPHRASE --env prod --repo TWTCloud/MyEasyToolkit
 gh secret set PACKAGES_MYEASYTOOLKIT_COM --env prod --repo TWTCloud/MyEasyToolkit
 ```
 
-Ne jamais committer de clé privée ou de phrase secrète. L'installateur shell publié incorpore l'empreinte de la clé qui a signé les métadonnées APT ; si elle change, les installations existantes doivent faire l'objet d'une procédure de rotation explicite. Les URL de publication sont servies par le Worker du dépôt `TWTCloud/MyEasyToolkit.com` (dépôt de distribution à accès restreint).
+Ne jamais committer de clé privée ou de phrase secrète. L’installateur shell publié incorpore la somme SHA-256 du trousseau public d’amorçage. Un changement de clé de signature des installations existantes suit la procédure de rotation. Les URL de publication sont servies par le Worker du dépôt `TWTCloud/MyEasyToolkit.com` (dépôt de distribution à accès restreint).
 
 Le workflow manuel « Verify distribution signing key » vérifie sur `main` les deux secrets de signature, l'absence de clé principale privée, leur correspondance avec le trousseau public et l'accès du jeton au workflow du site, sans créer de version ni déployer de site. La lecture du workflow ne prouve pas que le jeton pourra le déclencher ; ce droit doit aussi être vérifié lors de la réception du parcours de publication.
 
@@ -38,7 +38,7 @@ Ce paquet contient uniquement le trousseau public et ne configure aucun hook APT
 
 La publication automatisée utilise actuellement l'appel à trois paramètres et prépare un trousseau à une seule clé. Pour publier une transition à deux clés, il faudra adapter et tester la chaîne de publication avec les paramètres supplémentaires avant de changer la clé de signature ; cette préparation ne rend pas la rotation automatique.
 
-L'installateur généré vérifie que le trousseau initial contient uniquement le signataire stable prévu. La source APT référence ce fichier sans épingler d'empreinte dans la source : cela permet au paquet de clés de préparer une rotation. Le trousseau fourni par le paquet est construit à partir des seules sous-clés de production explicitement autorisées. Les installations préexistantes nécessitent une migration distincte et vérifiée.
+L’installateur compare la somme SHA-256 du trousseau initial à celle incorporée dans le lanceur. APT vérifie ensuite les signatures avec le trousseau désigné par `Signed-By`. Le trousseau fourni par le paquet est construit à partir des sous-clés de production autorisées et peut préparer une rotation.
 
 La préparation du [canal de test](apt-canaux.md) est distincte de sa publication, qui n'est pas activée par ce changement.
 
