@@ -75,14 +75,25 @@ openssl req -new -newkey rsa:2048 -nodes -x509 -days 1 -subj "/CN=$host" \
 update-ca-certificates >/dev/null
 printf '127.0.0.1 %s\n' "$host" >> /etc/hosts
 python3 - "$work" <<'PY' &
+from contextlib import suppress
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
 import sys
 
+
+class FixtureServer(ThreadingHTTPServer):
+    def shutdown_request(self, request):
+        # APT 3 expects a TLS close_notify before the TCP connection closes.
+        request.settimeout(2)
+        with suppress(OSError):
+            request.unwrap()
+        super().shutdown_request(request)
+
+
 work = Path(sys.argv[1])
-server = ThreadingHTTPServer(('127.0.0.1', 443), partial(SimpleHTTPRequestHandler, directory=work / 'dist'))
+server = FixtureServer(('127.0.0.1', 443), partial(SimpleHTTPRequestHandler, directory=work / 'dist'))
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain('/usr/local/share/ca-certificates/met-fixture.crt', work / 'tls/key')
 server.socket = tls.wrap_socket(server.socket, server_side=True)
