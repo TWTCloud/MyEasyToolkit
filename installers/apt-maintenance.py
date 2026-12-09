@@ -226,15 +226,18 @@ def apt_options(source, lists):
 
 
 def verify_release(work, key, release, primary, signer):
-    clear = work / 'Release'
-    unlink(clear)
-    status = output('gpgv', '--homedir', work, '--status-fd', '1', '--keyring', key,
-                    '--output', clear, release)
+    # GnuPG 2.5.21–2.5.24 can leave named output behind as a .part file.
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as status_file:
+        status_fd = status_file.fileno()
+        clear = run('gpgv', '--homedir', work, '--status-fd', status_fd, '--keyring', key,
+                    '--output', '-', release, capture=True, pass_fds=(status_fd,)).stdout
+        status_file.seek(0)
+        status = status_file.read()
     signatures = [line.split() for line in status.splitlines() if line.startswith('[GNUPG:] VALIDSIG ')]
     if (len(signatures) != 1 or signatures[0][2] != signer or signatures[0][-1] != primary
             or re.search(r'\b(EXPKEYSIG|EXPSIG|REVKEYSIG|BADSIG|ERRSIG)\b', status)):
         fail('La signature APT ne correspond pas aux empreintes officielles.')
-    fields = dict(re.findall(r'^([\w-]+): (.+)$', clear.read_text(), re.M))
+    fields = dict(re.findall(r'^([\w-]+): (.+)$', clear, re.M))
     if any(fields.get(name) != value for name, value in (
         ('Origin', 'MyEasyToolkit'), ('Suite', 'stable'), ('Codename', 'stable'),
     )):
