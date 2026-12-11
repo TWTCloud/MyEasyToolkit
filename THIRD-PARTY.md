@@ -1,6 +1,6 @@
 # Third-party components
 
-MyEasyToolkit code contributed by William Boglietti is licensed under **GNU GPL version 3 only**. The GPL text is provided in [LICENSE](https://github.com/TWTCloud/MyEasyToolkit/blob/main/LICENSE) and in the Debian package’s copyright file. Third-party code and data retain their upstream licenses.
+MyEasyToolkit code contributed by TWT Cloud is licensed under **GNU GPL version 3 only**. The GPL text is provided in [LICENSE](https://github.com/TWTCloud/MyEasyToolkit/blob/main/LICENSE) and in the Debian package’s copyright file. Third-party code and data retain their upstream licenses.
 
 The corresponding source archive for each new binary distribution includes the two Cargo lockfiles, build scripts, and the vendored crates with their original notices. The application and the experimental OpenPGP verifier use separate manifests. The experimental verifier is included as source.
 

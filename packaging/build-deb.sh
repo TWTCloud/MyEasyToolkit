@@ -36,7 +36,7 @@ install -m 755 "$binary" "$package_dir/usr/bin/myeasytoolkit"
 doc_dir="$package_dir/usr/share/doc/myeasytoolkit"
 install -m 644 README.md "$doc_dir/README.md"
 {
-  printf 'MyEasyToolkit\nCopyright (c) 2026 William Boglietti\nLicense: GPL-3.0-only\n\n'
+  printf 'MyEasyToolkit\nCopyright (c) 2026 TWT Cloud\nLicense: GPL-3.0-only\n\n'
   cat LICENSE
 } > "$doc_dir/copyright"
 chmod 644 "$doc_dir/copyright"
