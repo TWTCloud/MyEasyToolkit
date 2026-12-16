@@ -184,11 +184,16 @@ Le rapport détaillé du site compte 34 constats. L'instantané est conservé da
 
 ---
 
-## 4. Décisions à prendre avant de confier la refonte
+## 4. Décisions
 
-1. **Ordre** : outil d'abord, site ensuite, ou les deux ensemble.
-2. **Identité visuelle de la TUI** : couleurs ANSI du thème du terminal, palette fixe reprenant le cobalt du site, ou monochrome.
-3. **Langue** : outil bilingue, ou page anglaise retirée ou clairement annoncée.
-4. **Niveau de confiance de `update`** en v1 (voir section 1).
-5. **Branche de base du site** : réconcilier `www` et `main`.
-6. **Contraintes à conserver** : compatibilité des terminaux sans couleur, mode ASCII, raccourcis existants, tests actuels.
+Prises par William le 16 décembre 2026 :
+
+1. **Ordre** : l'outil d'abord. Le site suit et reprend le nouvel écran de l'outil dans son illustration.
+2. **Identité visuelle de la TUI** : les 16 couleurs ANSI nommées, qui suivent le thème clair ou sombre du terminal, avec un repli monochrome (`NO_COLOR`, `TERM=dumb`, mode ASCII).
+3. **Langue** : outil bilingue français et anglais (interface, aide, messages des installateurs, guide), langue choisie selon le système.
+4. **`myeasytoolkit update`** : signature vérifiée dès la v1. Les archives macOS et Windows sont signées en CI ; l'outil vérifie la signature avec une clé publique intégrée. Le catalogue anti-retour arrière peut venir ensuite.
+
+Encore ouvertes :
+
+5. **Branche de base du site** : réconcilier `www` et `main` avant la refonte du site.
+6. **Contraintes à conserver** : terminaux sans couleur, mode ASCII, raccourcis existants (ou leur migration annoncée), tests actuels adaptés plutôt que supprimés.
