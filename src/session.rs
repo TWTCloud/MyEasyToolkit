@@ -1,5 +1,5 @@
 //! The interactive session: terminal setup, event loop, and the only place that runs scripts.
-use crate::{app::App, console, view::draw};
+use crate::{app::App, console, update, view::draw};
 use crossterm::{
     cursor::Show,
     event::{
@@ -22,6 +22,7 @@ use std::{
 pub fn launch(address: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new()?;
     app.start(address);
+    app.releases = Some(update::announcements());
     restore_on_panic();
     let result = interact(&mut app);
     restore_terminal();

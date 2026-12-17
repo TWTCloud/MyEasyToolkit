@@ -11,6 +11,18 @@ Les versions jusqu’à la 0.1.8 n’ont pas cette commande : relancez une fois 
 
 `myeasytoolkit update --check` indique si une version plus récente existe, sans rien installer. `myeasytoolkit update` l’installe à l’emplacement du programme lancé, y compris après une installation avec `MET_INSTALL_DIR`. Si le dossier est protégé, la commande le dit et propose la marche à suivre. Une installation gérée par APT n’est jamais modifiée : l’outil affiche la commande APT.
 
+## Être prévenu d’une nouvelle version
+
+L’interface le signale en bas de l’écran, sans rien installer. Au plus une fois par jour, elle télécharge en arrière-plan la description signée de la dernière publication ; la demande ne transmet que la version de l’outil. Sans réseau, seule une version déjà connue est signalée.
+
+Pour ne jamais faire cette demande, définissez `MYEASYTOOLKIT_NO_UPDATE_CHECK=1`. La date et la version connue sont dans le fichier `published-version` :
+
+| Système | Dossier |
+| --- | --- |
+| macOS | `~/Library/Caches/myeasytoolkit` |
+| Linux | `~/.cache/myeasytoolkit`, ou celui de `XDG_CACHE_HOME` |
+| Windows | `%LOCALAPPDATA%\MyEasyToolkit` |
+
 ## Codes de sortie
 
 | Code | Signification |

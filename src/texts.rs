@@ -233,6 +233,8 @@ pub struct Texts {
     pub update_usage: &'static str,
     pub update_guide: &'static str,
     pub unknown_option: fn(&str) -> String,
+    /// In the interface, where it must leave room for the hidden files.
+    pub new_version: fn(&Version) -> String,
     pub update_available: fn(&Version, &Version, &str) -> String,
     pub managed_by_packages: fn(&str, &str) -> String,
     pub downloading: fn(&Version) -> String,

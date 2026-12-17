@@ -3,15 +3,21 @@
 #![cfg(debug_assertions)]
 
 use minisign::{KeyAlgorithm, KeyPair};
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::PathBuf,
     process::{Command, Output},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     thread,
+    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
@@ -82,6 +88,7 @@ struct Scene {
     files: HashMap<String, Vec<u8>>,
     installed: &'static str,
     locale: &'static str,
+    requests: Arc<AtomicUsize>,
 }
 
 impl Scene {
@@ -101,6 +108,7 @@ impl Scene {
             files: HashMap::new(),
             installed: INSTALLED,
             locale: "fr_FR.UTF-8",
+            requests: Arc::default(),
         };
         let (_, archive) = artifact(version);
         scene.publish(manifest(version, &artifact_name(), &archive));
@@ -126,8 +134,10 @@ impl Scene {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let files = self.files.clone();
+        let requests = self.requests.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
+                requests.fetch_add(1, Ordering::SeqCst);
                 let mut stream = stream.unwrap();
                 let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
                 let request = lines.next().unwrap().unwrap();
@@ -427,4 +437,89 @@ fn the_command_speaks_the_language_of_the_system() {
         let general = text(&general);
         assert!(general.contains(usage), "{general}");
     }
+}
+
+impl Scene {
+    /// Open the interface, quit once `expected` is on screen, and give what was displayed.
+    fn open_until(&self, base_url: &str, variables: &[(&str, &str)], expected: &str) -> String {
+        let pty = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let home = self.directory.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let mut command = CommandBuilder::new(self.exe());
+        command.cwd(&home);
+        command.env_remove("XDG_CACHE_HOME");
+        command.env_remove("MYEASYTOOLKIT_NO_UPDATE_CHECK");
+        for (name, value) in [
+            ("TERM", "xterm-256color"),
+            ("LC_ALL", self.locale),
+            ("HOME", home.to_str().unwrap()),
+            ("LOCALAPPDATA", home.to_str().unwrap()),
+            ("MET_UPDATE_BASE_URL", base_url),
+            ("MET_UPDATE_KEYS", &self.key.pk.to_base64()),
+            ("MET_UPDATE_INSTALLED", self.installed),
+        ]
+        .iter()
+        .chain(variables)
+        {
+            command.env(name, value);
+        }
+        let mut child = pty.slave.spawn_command(command).unwrap();
+        drop(pty.slave);
+        let mut reader = pty.master.try_clone_reader().unwrap();
+        let mut writer = pty.master.take_writer().unwrap();
+        let displayed = Arc::new(Mutex::new(Vec::new()));
+        let sink = displayed.clone();
+        thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(count @ 1..) = reader.read(&mut buffer) {
+                sink.lock().unwrap().extend_from_slice(&buffer[..count]);
+            }
+        });
+        let screen = || String::from_utf8_lossy(&displayed.lock().unwrap()).into_owned();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !screen().contains(expected) {
+            assert!(Instant::now() < deadline, "{expected} :\n{}", screen());
+            thread::sleep(Duration::from_millis(20));
+        }
+        writer.write_all(b"q").unwrap();
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "{}", screen());
+            thread::sleep(Duration::from_millis(20));
+        }
+        screen()
+    }
+}
+
+#[test]
+fn the_interface_announces_a_newer_version_after_one_request_a_day() {
+    // Même pile que les tests de console, qui plantaient sur Linux amd64/musl.
+    thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(check_announcements)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_announcements() {
+    let scene = Scene::publishing(PUBLISHED);
+    let server = scene.serve();
+    let silent = ("MYEASYTOOLKIT_NO_UPDATE_CHECK", "1");
+    scene.open_until(&server, &[silent], "Local");
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 0);
+    let announced = format!("Version {PUBLISHED}");
+    scene.open_until(&server, &[], &announced);
+    // The manifest and its signature.
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 2);
+    scene.open_until(&server, &[], &announced);
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 2);
+    let displayed = scene.open_until(&server, &[silent], "Local");
+    assert!(!displayed.contains(&announced), "{displayed}");
 }

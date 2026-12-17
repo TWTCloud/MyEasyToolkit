@@ -468,9 +468,10 @@ Options
 ",
     usage_notes: "\
 Environment variables
-  NO_COLOR=1                 interface without color
-  MYEASYTOOLKIT_ASCII=1      ASCII symbols, without color
-  LC_ALL, LANG               language: French (fr_FR), otherwise English
+  NO_COLOR=1                       interface without color
+  MYEASYTOOLKIT_ASCII=1            ASCII symbols, without color
+  MYEASYTOOLKIT_NO_UPDATE_CHECK=1  do not look for a new version
+  LC_ALL, LANG                     language: French (fr_FR), otherwise English
 
 Nothing runs without confirmation. Scripts have the permissions of your account:
 read them before running them.
@@ -492,6 +493,7 @@ Exit codes:
   100  --check: a newer version is available",
     update_guide: "See https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.en.md",
     unknown_option: |option| format!("Unknown option: {option}"),
+    new_version: |version| format!("Version {version} available: myeasytoolkit update"),
     update_available: |published, installed, command| {
         format!("MyEasyToolkit {published} is available (installed version: {installed}).\nTo install it: {command}")
     },

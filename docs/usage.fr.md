@@ -111,4 +111,5 @@ L’outil parle français ou anglais. Il suit la langue du terminal, sinon celle
 | `LC_ALL`, `LC_MESSAGES` ou `LANG` | Langue, dans cet ordre de priorité : `fr_FR.UTF-8` donne le français |
 | `NO_COLOR=1` | Aucune couleur ; le gras, le souligné et l’inversion suffisent à se repérer |
 | `MYEASYTOOLKIT_ASCII=1` ou `TERM=dumb` | Symboles et cadres ASCII, sans couleur |
+| `MYEASYTOOLKIT_NO_UPDATE_CHECK=1` | Ne pas chercher de [nouvelle version](mise-a-jour.md#être-prévenu-dune-nouvelle-version) |
 | `i` | Changer de symboles : simples, emoji ou ASCII |
