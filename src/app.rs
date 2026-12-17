@@ -354,7 +354,8 @@ impl App {
             started: Instant::now(),
             receiver,
         });
-        // A canceled request ends on its own timeout; nobody listens to its result.
+        // Once canceled, a request ends on its own timeout and a search in subfolders at its
+        // limit; nobody listens to their result.
         thread::spawn(move || {
             let _ = sender.send(fetch(&repo, &action));
         });
@@ -504,8 +505,12 @@ impl App {
             {
                 continue;
             }
-            let label = label.to_lowercase();
-            let name = name_start(&label);
+            let mut label = label.trim_end_matches('/').to_lowercase();
+            let name = self.name_start(&label);
+            // As written on screen.
+            if entry.directory {
+                label.push('/');
+            }
             // A folder that matches must not bring everything it holds.
             let named = |term: &String| {
                 label
@@ -546,7 +551,8 @@ impl App {
         described: &HashSet<&Url>,
         hidden: &mut Hidden,
     ) -> bool {
-        let dotted = label.split('/').any(|part| part.starts_with('.'))
+        let dotted = label.starts_with('.')
+            || self.wide.is_some() && label.contains("/.")
             || description::leaf(entry).starts_with('.');
         if !dotted && (entry.directory || self.interpreters.supports(entry)) {
             return false;
@@ -576,10 +582,22 @@ impl App {
         }
     }
 
+    /// Where the name starts in what the list calls an entry. The titles of a file index are
+    /// free text: a slash in them separates nothing.
+    pub fn name_start(&self, label: &str) -> usize {
+        match &self.wide {
+            Some(_) => label
+                .trim_end_matches('/')
+                .rfind('/')
+                .map_or(0, |slash| slash + 1),
+            None => 0,
+        }
+    }
+
     pub fn toggle_filter(&mut self) {
         self.show_all = !self.show_all;
         self.keep_place();
-        self.load_descriptions();
+        self.load_missing_descriptions();
     }
 
     fn keep_place(&mut self) {
@@ -588,11 +606,15 @@ impl App {
     }
 
     pub fn search_changed(&mut self) {
-        if self.query.text.trim().is_empty() {
+        let finished = self.query.text.trim().is_empty();
+        if finished {
             self.narrow_search();
         }
         self.offset = 0;
         self.update_rows(None);
+        if finished {
+            self.load_missing_descriptions();
+        }
     }
 
     pub fn clear_search(&mut self) {
@@ -600,6 +622,7 @@ impl App {
         self.query.clear();
         self.narrow_search();
         self.update_rows(target.as_ref());
+        self.load_missing_descriptions();
         self.focus(Focus::List);
     }
 
@@ -883,11 +906,16 @@ impl App {
     fn load_descriptions(&mut self) {
         self.description_generation = self.description_generation.wrapping_add(1);
         self.descriptions.clear();
+        self.load_missing_descriptions();
+    }
+
+    /// The filter and the search change which scripts are listed: what is known stays known.
+    fn load_missing_descriptions(&mut self) {
         let mut urls = Vec::new();
         for row in &self.rows {
             let Row::Entry(index) = row else { continue };
             if let Some(sidecar) = self.sidecars.get(&self.entries[*index].url) {
-                if !urls.contains(sidecar) {
+                if !self.descriptions.contains_key(sidecar) && !urls.contains(sidecar) {
                     urls.push(sidecar.clone());
                 }
             }
@@ -1406,13 +1434,6 @@ fn fetch(repo: &Repository, action: &Action) -> Result<Fetched, FetchError> {
             .read(&entry.url)
             .map(|code| Fetched::File(Arc::new(code))),
     }
-}
-
-/// Where the last part of a path starts.
-pub fn name_start(path: &str) -> usize {
-    path.trim_end_matches('/')
-        .rfind('/')
-        .map_or(0, |slash| slash + 1)
 }
 
 /// A GitHub page is not a file index: its address means the repository.

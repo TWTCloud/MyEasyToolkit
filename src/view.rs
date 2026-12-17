@@ -1,6 +1,6 @@
 //! Main screen. The list takes what the other zones leave: one row each, no frame.
 use crate::{
-    app::{name_start, App, Focus, Row, Scope, Tone},
+    app::{App, Focus, Row, Scope, Tone},
     cells::{compact_location, truncate, width},
     code::{tokens, Line, Reader, Token},
     dialogs,
@@ -410,7 +410,7 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
                 if highlighted {
                     pieces.push(piece(name, highlight));
                 } else {
-                    pieces.extend(matched_name(&name, &app.query.text, name_style, theme));
+                    pieces.extend(matched_name(app, &name, name_style, theme));
                 }
                 if has_summaries {
                     if let Some(summary) = app.summary(entry) {
@@ -469,17 +469,17 @@ fn draw_empty_list(painter: &mut Painter, app: &App, area: Rect) {
 }
 
 /// Underline what matched the search, when letter case does not shift the positions.
-fn matched_name(name: &str, query: &str, style: Style, theme: Theme) -> Vec<Piece> {
+fn matched_name(app: &App, name: &str, style: Style, theme: Theme) -> Vec<Piece> {
     let lower = name.to_lowercase();
     let mut marks = vec![false; name.len()];
     if lower.len() == name.len() {
-        for term in query.to_lowercase().split_whitespace() {
+        for term in app.query.text.to_lowercase().split_whitespace() {
             if let Some(start) = lower.rfind(term) {
                 marks[start..start + term.len()].fill(true);
             }
         }
     }
-    let folder = name_start(name);
+    let folder = app.name_start(name);
     styled(name, |index| {
         if marks[index] {
             theme.matched()

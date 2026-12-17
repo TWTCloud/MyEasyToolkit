@@ -481,7 +481,7 @@ fn nested_folder() -> tempfile::TempDir {
 #[test]
 fn a_search_can_go_on_below_the_folder() {
     let folder = nested_folder();
-    let mut screen = Screen::open(folder.path(), 100, 24);
+    let mut screen = Screen::open(folder.path(), 80, 24);
     screen.press(&[Char('/')]);
     screen.write("wireguard");
     assert!(screen.names().is_empty());
@@ -501,7 +501,6 @@ fn a_search_can_go_on_below_the_folder() {
         "{text}"
     );
     // A result is read, checked and described like in its own folder.
-    screen.wait(|app| app.preview.as_ref().is_some_and(|p| p.contents.is_some()));
     screen.press(&[Enter]);
     screen.wait(|app| {
         app.highlighted()
@@ -527,11 +526,14 @@ fn a_wide_search_reads_paths_but_lists_only_what_is_named() {
     let mut screen = Screen::open(folder.path(), 80, 24);
     screen.press(&[Char('/')]);
     screen.write("deep");
-    screen.press(&[End, Enter]);
+    screen.press(&[Enter]);
     screen.loaded();
     // Not everything the folder holds, only what bears the name.
     assert_eq!(screen.names(), ["deep"]);
-    screen.write("/wire");
+    // A folder is found as it is written on screen.
+    screen.write("/");
+    assert_eq!(screen.names(), ["deep"]);
+    screen.write("wire");
     assert_eq!(screen.names(), ["wireguard.sh"]);
     for _ in 0.."deep/wire".len() {
         screen.press(&[Backspace]);
@@ -550,6 +552,71 @@ fn a_wide_search_reads_paths_but_lists_only_what_is_named() {
     screen.press(&[Enter]);
     assert_eq!(screen.names(), ["deep"]);
     assert!(screen.app.query.text.is_empty());
+}
+
+#[test]
+fn a_wide_search_is_offered_below_results_and_can_be_left_at_any_time() {
+    let folder = nested_folder();
+    std::fs::write(folder.path().join("a.txt"), "Le premier.").unwrap();
+    let mut screen = Screen::open(folder.path(), 100, 24);
+    let summary = |app: &App| {
+        let entry = app.entries.iter().find(|entry| entry.name == "a.sh");
+        entry.and_then(|entry| app.summary(entry).map(str::to_owned))
+    };
+    screen.wait(|app| summary(app).is_some());
+    // The letters typed while it loads are lost, but `q` is one of them.
+    screen.press(&[Char('/')]);
+    screen.write("s");
+    screen.press(&[Enter, Esc, Char('/')]);
+    screen.write("a.sh");
+    screen.press(&[Tab, End, Enter, Char('/')]);
+    screen.loaded();
+    assert_eq!(screen.names(), ["a.sh"]);
+    assert!(screen.app.wide.is_some());
+    screen.press(&[Esc, Char('/')]);
+    screen.write("wireguard");
+    screen.press(&[Enter, Char('q')]);
+    assert!(!screen.app.quit && screen.dialog().is_none());
+    screen.press(&[Esc]);
+    assert!(screen.app.loading.is_none() && screen.app.wide.is_none());
+    assert_eq!(screen.app.query.text, "wireguard");
+    screen.press(&[Enter]);
+    screen.loaded();
+    assert_eq!(screen.names(), ["wireguard.sh"]);
+    // The page beside the list gives the description too.
+    screen.text();
+    screen.wait(|app| app.highlighted().is_some_and(|e| app.summary(e).is_some()));
+    // Other files appear with the filter off, and the folder keeps its descriptions.
+    screen.press(&[Tab, Char('t')]);
+    assert_eq!(
+        screen.names(),
+        ["wireguard.txt", "wireguard.sh", "wireguard.txt"]
+    );
+    screen.press(&[Esc]);
+    screen.wait(|app| summary(app).as_deref() == Some("Le premier."));
+    screen.press(&[Char('t')]);
+    assert_eq!(screen.names(), ["sub", "a.sh"]);
+    // Refreshing leaves the search and reads the folder again.
+    screen.press(&[Char('/')]);
+    screen.write("wireguard");
+    screen.press(&[Enter]);
+    screen.loaded();
+    std::fs::write(folder.path().join("b.sh"), "").unwrap();
+    screen.press(&[Tab, Char('r')]);
+    assert_eq!(screen.names(), ["sub", "a.sh", "b.sh"]);
+}
+
+#[test]
+fn the_title_of_a_file_index_is_not_a_path() {
+    let index = "<a href=\"restore.sh\">Backup / restore.sh</a><a href=\"b.sh\">b / .b.sh</a>";
+    let (address, server) = serve(vec![(200, index)]);
+    let mut screen = Screen::new(80, 24);
+    screen.app.start(Some(&address));
+    screen.loaded();
+    server.join().unwrap();
+    screen.press(&[Char('/')]);
+    screen.write("backup");
+    assert_eq!(screen.names(), ["Backup / restore.sh"]);
 }
 
 #[test]

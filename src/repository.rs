@@ -176,10 +176,9 @@ fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Problem>
 /// One request gives the whole repository, whatever its number of folders.
 fn github_tree_url(root: &Url) -> Url {
     let mut url = root.clone();
-    url.set_path(&format!(
-        "{}git/trees/HEAD",
-        root.path().trim_end_matches("contents/")
-    ));
+    let path = root.path();
+    let repository = path.strip_suffix("contents/").unwrap_or(path);
+    url.set_path(&format!("{repository}git/trees/HEAD"));
     url.set_query(Some("recursive=1"));
     url
 }
@@ -681,6 +680,11 @@ mod tests {
         assert_eq!(
             github_tree_url(&root).as_str(),
             "https://api.github.com/repos/equipe/outils/git/trees/HEAD?recursive=1"
+        );
+        let root = github_url("https://github.com/equipe/table-of-contents").unwrap();
+        assert_eq!(
+            github_tree_url(&root).path(),
+            "/repos/equipe/table-of-contents/git/trees/HEAD"
         );
     }
 
