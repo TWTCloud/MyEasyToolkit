@@ -9,7 +9,7 @@ description = "Browse and run scripts from HTTP repositories"
 crossterm = "0.29"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "underline-color", "layout-cache"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-scraper = "0.23"
+scraper = "0.29"
 serde_json = "1"
 tempfile = "3"
 url = "2"
