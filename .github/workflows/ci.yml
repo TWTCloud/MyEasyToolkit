@@ -23,7 +23,7 @@ jobs:
           - windows-11-arm
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -79,7 +79,7 @@ jobs:
         run: bash tests/apt-repository.sh
       - name: Upload Debian package
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deb-${{ runner.arch }}
           path: dist/*.deb
@@ -105,8 +105,8 @@ jobs:
           - { image: 'debian:11', os: ubuntu-24.04-arm, arch: ARM64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: deb-${{ matrix.arch }}
           path: dist
@@ -123,7 +123,7 @@ jobs:
   rpm-fixtures:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Create signed sample RPMs with temporary keys
         run: |
           mkdir -p "$RUNNER_TEMP/met-rpm-fixtures"
@@ -131,7 +131,7 @@ jobs:
             -v "$RUNNER_TEMP/met-rpm-fixtures:/fixtures" \
             -v "$PWD/tests/compat-rpm-prepare.sh:/compat-prepare.sh:ro" \
             fedora:42 bash /compat-prepare.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rpm-signature-fixtures
           path: ${{ runner.temp }}/met-rpm-fixtures
@@ -151,8 +151,8 @@ jobs:
           - { image: 'fedora:42', ed25519: supported }
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: rpm-signature-fixtures
           path: ${{ runner.temp }}/met-rpm-fixtures
@@ -166,7 +166,7 @@ jobs:
   shell:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: shellcheck installers/*.sh packaging/*.sh tests/*.sh
       - run: bash tests/install-shell.sh
       - run: bash tests/release-revision.sh
@@ -177,7 +177,7 @@ jobs:
     # minisign n'est pas empaqueté dans Ubuntu 22.04.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y minisign
       - run: bash tests/sign-updates.sh
