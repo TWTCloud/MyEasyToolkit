@@ -9,6 +9,7 @@ use reqwest::{
 };
 use scraper::{Html, Selector};
 use std::{
+    collections::VecDeque,
     io::{ErrorKind, Read},
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -16,6 +17,10 @@ use std::{
 use url::Url;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// GitHub itself stops at 7 MB.
+const TREE_BYTES: u64 = 8 * 1024 * 1024;
+/// Enough for any collection of scripts, and a bound for a folder that is not one.
+const TREE_ENTRIES: usize = 50_000;
 const DESCRIPTION_BYTES: u64 = 32 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -24,6 +29,15 @@ pub struct Entry {
     pub name: String,
     pub url: Url,
     pub directory: bool,
+}
+
+/// Everything below a folder, with the path of each entry from there. The closest come first.
+#[derive(Clone, Debug, Default)]
+pub struct Tree {
+    pub entries: Vec<Entry>,
+    pub paths: Vec<String>,
+    /// False when a limit was reached or a folder could not be read.
+    pub complete: bool,
 }
 
 #[derive(Clone)]
@@ -99,7 +113,7 @@ pub fn is_github_api(url: &Url) -> bool {
     url.scheme() == "https"
         && url.host_str() == Some("api.github.com")
         && url.path().starts_with("/repos/")
-        && url.path().contains("/contents/")
+        && (url.path().contains("/contents/") || url.path().contains("/git/trees/"))
 }
 
 fn github_request_url(url: &Url) -> Url {
@@ -157,6 +171,86 @@ fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Problem>
     }
     sort_entries(&mut entries);
     Ok(entries)
+}
+
+/// One request gives the whole repository, whatever its number of folders.
+fn github_tree_url(root: &Url) -> Url {
+    let mut url = root.clone();
+    url.set_path(&format!(
+        "{}git/trees/HEAD",
+        root.path().trim_end_matches("contents/")
+    ));
+    url.set_query(Some("recursive=1"));
+    url
+}
+
+fn parse_github_tree(root: &Url, bytes: &[u8]) -> Result<Tree, Problem> {
+    let unreadable = || t().github_unreadable.problem();
+    let data: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| unreadable())?;
+    let items = data["tree"].as_array().ok_or_else(unreadable)?;
+    let mut found = Vec::new();
+    for item in items {
+        let (Some(path), Some(kind)) = (item["path"].as_str(), item["type"].as_str()) else {
+            continue;
+        };
+        // Links and submodules are left out of folders too.
+        if !matches!(kind, "blob" | "tree") || item["mode"] == "120000" {
+            continue;
+        }
+        let directory = kind == "tree";
+        let mut url = root.clone();
+        url.path_segments_mut()
+            .map_err(|_| t().invalid_address.problem())?
+            .pop_if_empty()
+            .extend(path.split('/'))
+            .extend(directory.then_some(""));
+        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+        let entry = Entry {
+            name,
+            url,
+            directory,
+        };
+        found.push((path.to_owned(), entry));
+    }
+    found.sort_by_cached_key(|(path, _)| (path.matches('/').count(), path.to_lowercase()));
+    let (paths, entries) = found.into_iter().unzip();
+    Ok(Tree {
+        entries,
+        paths,
+        complete: data["truncated"] == false,
+    })
+}
+
+/// Folder by folder, so that the closest entries are there even when the limit is reached.
+fn local_tree(root: &Url, limit: usize) -> Result<Tree, Problem> {
+    let mut tree = Tree {
+        complete: true,
+        ..Tree::default()
+    };
+    let mut folders = VecDeque::from([(String::new(), root.clone())]);
+    while let Some((prefix, folder)) = folders.pop_front() {
+        let entries = match local_listing(&folder) {
+            Ok(entries) => entries,
+            Err(problem) if prefix.is_empty() => return Err(problem),
+            Err(_) => {
+                tree.complete = false;
+                continue;
+            }
+        };
+        for entry in entries {
+            if tree.entries.len() == limit {
+                tree.complete = false;
+                return Ok(tree);
+            }
+            let path = format!("{prefix}{}", entry.name);
+            if entry.directory && !entry.name.starts_with('.') {
+                folders.push_back((format!("{path}/"), entry.url.clone()));
+            }
+            tree.paths.push(path);
+            tree.entries.push(entry);
+        }
+    }
+    Ok(tree)
 }
 
 fn local_listing(url: &Url) -> Result<Vec<Entry>, Problem> {
@@ -313,6 +407,14 @@ impl Repository {
         } else {
             parse_listing(url, &String::from_utf8_lossy(&data))
         })
+    }
+    /// Everything below a local folder, or in the GitHub repository that starts at `url`.
+    pub fn tree(&self, url: &Url) -> Result<Tree, FetchError> {
+        if url.scheme() == "file" {
+            return Ok(local_tree(url, TREE_ENTRIES)?);
+        }
+        let data = self.fetch(&github_tree_url(url), None, TREE_BYTES, TIMEOUT)?;
+        Ok(parse_github_tree(url, &data)?)
     }
     pub fn read(&self, url: &Url) -> Result<Code, FetchError> {
         let (bytes, size) = if url.scheme() == "file" {
@@ -546,6 +648,64 @@ mod tests {
             entries[1].url.as_str(),
             "https://api.github.com/repos/community-scripts/ProxmoxVE/contents/z.sh"
         );
+    }
+
+    #[test]
+    fn a_github_tree_names_the_same_files_as_its_folders() {
+        let root = github_url("https://github.com/equipe/outils").unwrap();
+        let tree = parse_github_tree(
+            &root,
+            br#"{"truncated":false,"tree":[
+                {"path":"mes outils","mode":"040000","type":"tree"},
+                {"path":"mes outils/a#b.sh","mode":"100755","type":"blob"},
+                {"path":"lien.sh","mode":"120000","type":"blob"},
+                {"path":"module","mode":"160000","type":"commit"},
+                {"path":"z.sh","mode":"100644","type":"blob"}]}"#,
+        )
+        .unwrap();
+        // The closest first; links and submodules are left out, as in a folder.
+        assert_eq!(tree.paths, ["mes outils", "z.sh", "mes outils/a#b.sh"]);
+        assert!(tree.complete);
+        let folder = parse_github_listing(
+            &root,
+            br#"[{"name":"mes outils","type":"dir"},{"name":"z.sh","type":"file"}]"#,
+        )
+        .unwrap();
+        assert_eq!(tree.entries[..2], folder);
+        let file = parse_github_listing(&folder[0].url, br##"[{"name":"a#b.sh","type":"file"}]"##);
+        assert_eq!(tree.entries[2..], file.unwrap());
+
+        let partial = parse_github_tree(&root, br#"{"truncated":true,"tree":[]}"#).unwrap();
+        assert!(!partial.complete);
+        assert!(parse_github_tree(&root, b"[]").is_err());
+        assert_eq!(
+            github_tree_url(&root).as_str(),
+            "https://api.github.com/repos/equipe/outils/git/trees/HEAD?recursive=1"
+        );
+    }
+
+    #[test]
+    fn a_local_tree_starts_with_the_closest_and_says_when_it_stops() {
+        let root = tempfile::tempdir().unwrap();
+        for folder in ["b/c", ".git/hooks"] {
+            std::fs::create_dir_all(root.path().join(folder)).unwrap();
+        }
+        for file in ["b/c/loin.sh", "b/milieu.sh", "z.sh", ".git/hooks/commit.sh"] {
+            std::fs::write(root.path().join(file), "").unwrap();
+        }
+        let url = Url::from_directory_path(root.path()).unwrap();
+        let tree = local_tree(&url, 100).unwrap();
+        assert!(tree.complete);
+        // Hidden folders are listed, not searched.
+        assert_eq!(
+            tree.paths,
+            [".git", "b", "z.sh", "b/c", "b/milieu.sh", "b/c/loin.sh"]
+        );
+        assert_eq!(tree.entries[5].name, "loin.sh");
+        let partial = local_tree(&url, 3).unwrap();
+        assert_eq!(partial.paths, [".git", "b", "z.sh"]);
+        assert!(!partial.complete);
+        assert!(local_tree(&url.join("absent/").unwrap(), 100).is_err());
     }
 
     #[test]

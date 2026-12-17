@@ -478,9 +478,7 @@ impl App {
         match key.code {
             KeyCode::Esc => self.clear_search(),
             KeyCode::Enter => {
-                if self.highlighted().is_some() {
-                    self.open_highlighted();
-                }
+                self.open_highlighted();
             }
             KeyCode::Tab => self.focus(Focus::List),
             KeyCode::BackTab => self.focus(Focus::Path),

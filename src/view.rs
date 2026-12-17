@@ -1,6 +1,6 @@
 //! Main screen. The list takes what the other zones leave: one row each, no frame.
 use crate::{
-    app::{App, Focus, Row, Tone},
+    app::{name_start, App, Focus, Row, Scope, Tone},
     cells::{compact_location, truncate, width},
     code::{tokens, Line, Reader, Token},
     dialogs,
@@ -22,6 +22,8 @@ use std::time::Duration;
 
 /// Below this width the list keeps the whole screen; Enter shows the same page in full.
 const PREVIEW_MIN_WIDTH: u16 = 100;
+/// Below this width the typed text matters more than where it is searched.
+const WIDE_COUNT_MIN_WIDTH: u16 = 60;
 /// A quick answer should not make the list blink.
 const LOADING_DELAY: Duration = Duration::from_millis(200);
 
@@ -198,6 +200,8 @@ fn draw_search(painter: &mut Painter, app: &App, area: Rect) {
     let searching = !app.query.text.is_empty();
     let counter = if app.current.is_none() {
         String::new()
+    } else if searching && app.wide.is_some() && area.width >= WIDE_COUNT_MIN_WIDTH {
+        format!("{} {}", (t.search_count)(total), (t.scope)(app.scope()))
     } else if searching {
         (t.search_count)(total)
     } else {
@@ -290,7 +294,8 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
             return;
         }
     }
-    if app.rows.iter().all(|row| *row == Row::Parent) && app.current.is_some() {
+    let listed = app.rows.iter().any(|row| matches!(row, Row::Entry(_)));
+    if !listed && app.current.is_some() {
         draw_empty_list(painter, app, area);
     }
     let overflow = app.rows.len() > app.page;
@@ -304,6 +309,7 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
     let prefix = usize::from(CHECK_WIDTH) + 1 + theme.glyph_width() + 1;
     let room = usize::from(row_width).saturating_sub(prefix);
     let has_summaries = row_width >= 55
+        && app.wide.is_none()
         && app
             .rows
             .iter()
@@ -313,7 +319,7 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
             .iter()
             .filter_map(|row| match row {
                 Row::Entry(index) => Some(width(&app.entries[*index].name) + 1),
-                Row::Parent => None,
+                Row::Parent | Row::SearchFurther => None,
             })
             .max()
             .unwrap_or(0)
@@ -347,6 +353,20 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
                     style(theme.dim()),
                 ));
             }
+            Row::SearchFurther => {
+                let query = app.query.text.trim();
+                let further = app.further().unwrap_or(Scope::Folder);
+                pieces.push(piece(
+                    " ".repeat(prefix - 1 - theme.glyph_width()),
+                    style(Style::new()),
+                ));
+                pieces.push(piece(
+                    format!("{:<1$}", "/", theme.glyph_width()),
+                    style(theme.accent()),
+                ));
+                let label = format!(" {}", (t().search_further)(query, further));
+                pieces.push(piece(truncate(&label, room + 1), style(Style::new())));
+            }
             Row::Entry(entry_index) => {
                 let entry = &app.entries[entry_index];
                 let order = app.selection.iter().position(|item| item.url == entry.url);
@@ -377,11 +397,15 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
                 };
                 pieces.push(piece(glyph, style(glyph_style)));
                 pieces.push(piece(" ", style(Style::new())));
-                let mut name = entry.name.trim_end_matches('/').to_owned();
+                let mut name = app.label(entry_index).trim_end_matches('/').to_owned();
                 if entry.directory {
                     name.push('/');
                 }
-                let name = truncate(&name, name_width);
+                let name = if app.wide.is_some() {
+                    compact_location(&name, name_width)
+                } else {
+                    truncate(&name, name_width)
+                };
                 let used = width(&name);
                 if highlighted {
                     pieces.push(piece(name, highlight));
@@ -421,7 +445,10 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
 fn draw_empty_list(painter: &mut Painter, app: &App, area: Rect) {
     let t = t();
     let (message, advice) = if !app.query.text.is_empty() {
-        ((t.no_match)(app.query.text.trim()), t.no_match_advice)
+        (
+            (t.no_match)(app.query.text.trim(), app.scope()),
+            t.no_match_advice,
+        )
     } else if app.hidden != Default::default() {
         (t.nothing_compatible.to_owned(), t.nothing_compatible_advice)
     } else {
@@ -447,15 +474,21 @@ fn matched_name(name: &str, query: &str, style: Style, theme: Theme) -> Vec<Piec
     let mut marks = vec![false; name.len()];
     if lower.len() == name.len() {
         for term in query.to_lowercase().split_whitespace() {
-            if let Some(start) = lower.find(term) {
+            if let Some(start) = lower.rfind(term) {
                 marks[start..start + term.len()].fill(true);
             }
         }
     }
-    styled(
-        name,
-        |index| if marks[index] { theme.matched() } else { style },
-    )
+    let folder = name_start(name);
+    styled(name, |index| {
+        if marks[index] {
+            theme.matched()
+        } else if index < folder {
+            theme.dim()
+        } else {
+            style
+        }
+    })
 }
 
 fn draw_scrollbar(painter: &mut Painter, app: &App, area: Rect) {
@@ -514,7 +547,7 @@ fn draw_preview(painter: &mut Painter, app: &mut App, area: Rect) {
     let kind = shell(
         &app.entries[match app.rows[app.cursor] {
             Row::Entry(index) => index,
-            Row::Parent => return,
+            Row::Parent | Row::SearchFurther => return,
         }],
     );
     let mut problem = None;
@@ -667,7 +700,13 @@ fn draw_status(painter: &mut Painter, app: &App, areas: &Areas) {
         (false, true) => Some(Shell::PowerShell),
         _ => None,
     };
-    let text = (t.hidden)(hidden.bash + hidden.powershell, missing, hidden.others);
+    let mut text = (t.hidden)(hidden.bash + hidden.powershell, missing, hidden.others);
+    if app.wide.as_ref().is_some_and(|wide| !wide.complete) {
+        if !text.is_empty() {
+            text.push_str(" · ");
+        }
+        text.push_str(t.search_incomplete);
+    }
     let right = if text.is_empty() || app.loading.is_some() {
         Vec::new()
     } else {

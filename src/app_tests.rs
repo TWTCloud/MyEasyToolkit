@@ -5,7 +5,7 @@ use crate::{
     keys::{actions, Command, SAVE},
     location::{location_label, Source, SOURCES},
     mouse::Target,
-    repository::{github_url, Entry},
+    repository::{github_url, Entry, Tree},
     script::{Interpreters, Shell},
     session::draw_app,
     texts::{t, Problem},
@@ -144,7 +144,7 @@ impl Screen {
             .rows
             .iter()
             .filter_map(|row| match row {
-                crate::app::Row::Parent => None,
+                crate::app::Row::Parent | crate::app::Row::SearchFurther => None,
                 crate::app::Row::Entry(index) => Some(self.app.entries[*index].name.clone()),
             })
             .collect()
@@ -443,8 +443,16 @@ fn search_keeps_letters_for_itself_and_explains_an_empty_result() {
     screen.write("q x");
     assert!(!screen.app.quit && screen.dialog().is_none());
     assert!(screen.text().contains("Aucun nom ne contient « q x »"));
+    // Without any result, Enter looks further and never opens something else.
+    screen.press(&[Enter]);
+    screen.loaded();
     screen.press(&[Enter, Down]);
-    assert!(screen.dialog().is_none());
+    assert!(screen.dialog().is_none() && screen.app.loading.is_none());
+    let text = screen.text();
+    assert!(
+        text.contains("Aucun nom ne contient « q x » dans les sous-dossiers."),
+        "{text}"
+    );
     screen.press(&[Esc]);
     assert_eq!(screen.names(), ["a.sh", "b.sh"]);
     assert_eq!(screen.selected(), ["a.sh"]);
@@ -454,6 +462,152 @@ fn search_keeps_letters_for_itself_and_explains_an_empty_result() {
     screen.press(&[Tab, Char(' ')]);
     assert_eq!(screen.selected(), ["a.sh", "b.sh"]);
     assert_eq!(screen.names(), ["b.sh"]);
+}
+
+/// `sub/deep/wireguard.sh` with its description, beside names that only look like it.
+fn nested_folder() -> tempfile::TempDir {
+    let folder = folder(&[("a.sh", ""), ("sub/", ""), ("sub/deep/", "")]);
+    for (path, contents) in [
+        ("sub/deep/wireguard.sh", "echo serveur"),
+        ("sub/deep/wireguard.txt", "Installe le serveur."),
+        ("sub/deep/wiki.md", ""),
+        ("sub/wireguard.txt", "Autre dossier."),
+    ] {
+        std::fs::write(folder.path().join(path), contents).unwrap();
+    }
+    folder
+}
+
+#[test]
+fn a_search_can_go_on_below_the_folder() {
+    let folder = nested_folder();
+    let mut screen = Screen::open(folder.path(), 100, 24);
+    screen.press(&[Char('/')]);
+    screen.write("wireguard");
+    assert!(screen.names().is_empty());
+    let text = screen.text();
+    assert!(
+        text.contains("Aucun nom ne contient « wireguard » dans ce dossier.")
+            && text.contains("Chercher « wireguard » dans les sous-dossiers"),
+        "{text}"
+    );
+    screen.press(&[Enter]);
+    screen.loaded();
+    assert_eq!(screen.names(), ["wireguard.sh"]);
+    let text = screen.text();
+    assert!(
+        text.contains("sub/deep/wireguard.sh")
+            && text.contains("1 résultat dans les sous-dossiers"),
+        "{text}"
+    );
+    // A result is read, checked and described like in its own folder.
+    screen.wait(|app| app.preview.as_ref().is_some_and(|p| p.contents.is_some()));
+    screen.press(&[Enter]);
+    screen.wait(|app| {
+        app.highlighted()
+            .is_some_and(|entry| app.description(entry) == Some("Installe le serveur."))
+    });
+    screen.app.update_sheet();
+    let text = screen.text();
+    assert!(
+        text.contains("echo serveur") && text.contains("Installe le serveur."),
+        "{text}"
+    );
+    screen.press(&[Esc, Tab, Char(' ')]);
+    assert_eq!(screen.selected(), ["wireguard.sh"]);
+    // Leaving the search gives the folder back.
+    screen.press(&[Esc]);
+    assert_eq!(screen.names(), ["sub", "a.sh"]);
+    assert_eq!(screen.selected(), ["wireguard.sh"]);
+}
+
+#[test]
+fn a_wide_search_reads_paths_but_lists_only_what_is_named() {
+    let folder = nested_folder();
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    screen.press(&[Char('/')]);
+    screen.write("deep");
+    screen.press(&[End, Enter]);
+    screen.loaded();
+    // Not everything the folder holds, only what bears the name.
+    assert_eq!(screen.names(), ["deep"]);
+    screen.write("/wire");
+    assert_eq!(screen.names(), ["wireguard.sh"]);
+    for _ in 0.."deep/wire".len() {
+        screen.press(&[Backspace]);
+    }
+    assert_eq!(screen.names(), ["sub", "a.sh"]);
+    screen.write("sub wire");
+    assert!(screen.names().is_empty());
+    screen.press(&[Enter]);
+    screen.loaded();
+    assert_eq!(screen.names(), ["wireguard.sh"]);
+    // Opening a folder found this way leaves the search.
+    for _ in 0..5 {
+        screen.press(&[Backspace]);
+    }
+    assert_eq!(screen.names(), ["sub"]);
+    screen.press(&[Enter]);
+    assert_eq!(screen.names(), ["deep"]);
+    assert!(screen.app.query.text.is_empty());
+}
+
+#[test]
+fn a_wide_search_covers_a_whole_github_repository_but_no_file_index() {
+    let root = github_url("https://github.com/equipe/outils").unwrap();
+    let entry = |path: &str, directory| Entry {
+        name: path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .into(),
+        url: root.join(path).unwrap(),
+        directory,
+    };
+    let mut screen = Screen::new(80, 24);
+    screen
+        .app
+        .listings
+        .insert(root.clone(), vec![entry("ct/", true), entry("vm/", true)]);
+    screen.app.listings.insert(
+        root.join("vm/").unwrap(),
+        vec![entry("vm/debian.sh", false)],
+    );
+    screen.app.trees.insert(
+        root.clone(),
+        Tree {
+            entries: vec![entry("ct/", true), entry("ct/wireguard.sh", false)],
+            paths: vec!["ct".into(), "ct/wireguard.sh".into()],
+            complete: false,
+        },
+    );
+    screen.app.request(Action::OpenRoot(root.clone()));
+    screen.app.request(Action::Open(root.join("vm/").unwrap()));
+    screen.press(&[Char('/')]);
+    screen.write("wire");
+    assert!(screen
+        .text()
+        .contains("Chercher « wire » dans tout le dépôt"));
+    screen.press(&[Enter]);
+    assert_eq!(screen.names(), ["wireguard.sh"]);
+    let text = screen.text();
+    assert!(
+        text.contains("ct/wireguard.sh")
+            && text.contains("1 résultat dans tout le dépôt")
+            && text.contains("recherche incomplète"),
+        "{text}"
+    );
+
+    let (address, server) = serve(vec![(200, "<a href=\"a.sh\">a.sh</a>")]);
+    let mut screen = Screen::new(80, 24);
+    screen.app.start(Some(&address));
+    screen.loaded();
+    server.join().unwrap();
+    screen.press(&[Char('/')]);
+    screen.write("wire");
+    let text = screen.text();
+    assert!(!text.contains("Chercher « wire »"), "{text}");
 }
 
 #[test]
