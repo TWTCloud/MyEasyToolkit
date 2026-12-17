@@ -20,6 +20,7 @@ const TRUSTED_KEYS: &str = include_str!("../packaging/update-signing-keys.pub");
 const DOCUMENTATION: &str =
     "https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.md";
 const APT_COMMAND: &str = "sudo apt update && sudo apt install --only-upgrade myeasytoolkit";
+const DPKG_FILE_LIST: &str = "/var/lib/dpkg/info/myeasytoolkit.list";
 const METADATA_LIMIT: u64 = 64 * 1024;
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
 const ARTIFACT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -306,10 +307,16 @@ fn current_executable() -> Result<PathBuf, String> {
 }
 
 /// Sous Linux, `/usr` appartient au gestionnaire de paquets, sauf `/usr/local`.
+/// La liste de dpkg couvre un paquet qui s'installerait ailleurs.
 fn is_package_managed(executable: &Path) -> bool {
     cfg!(target_os = "linux")
-        && executable.starts_with("/usr")
-        && !executable.starts_with("/usr/local")
+        && (executable.starts_with("/usr") && !executable.starts_with("/usr/local")
+            || is_listed_by_dpkg(executable, Path::new(DPKG_FILE_LIST)))
+}
+
+fn is_listed_by_dpkg(executable: &Path, list: &Path) -> bool {
+    fs::read_to_string(list)
+        .is_ok_and(|files| files.lines().any(|file| Path::new(file) == executable))
 }
 
 /// Le fichier est créé à côté de l'exécutable : un renommage n'est atomique que
@@ -425,6 +432,20 @@ mod tests {
     #[test]
     fn a_build_without_key_refuses_to_update() {
         assert!(trusted_keys("# commentaire\n\n").is_err());
+    }
+
+    #[test]
+    fn a_binary_listed_by_dpkg_belongs_to_the_package_manager() {
+        let directory = tempfile::tempdir().unwrap();
+        let list = directory.path().join("myeasytoolkit.list");
+        let executable = Path::new("/opt/met/myeasytoolkit");
+        assert!(!is_listed_by_dpkg(executable, &list));
+        fs::write(&list, "/.\n/opt\n/opt/met\n/opt/met/myeasytoolkit\n").unwrap();
+        assert!(is_listed_by_dpkg(executable, &list));
+        assert!(!is_listed_by_dpkg(
+            Path::new("/opt/autre/myeasytoolkit"),
+            &list
+        ));
     }
 
     #[cfg(target_os = "linux")]
