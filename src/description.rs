@@ -1,6 +1,11 @@
-use crate::repository::{Entry, Repository};
+use crate::{
+    location::decode_segment,
+    repository::{Entry, Repository},
+    script::is_script,
+    texts::t,
+};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{mpsc, Arc},
     thread,
 };
@@ -17,24 +22,7 @@ pub fn leaf(entry: &Entry) -> String {
         .rsplit('/')
         .next()
         .unwrap_or("");
-    let bytes = segment.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(a), Some(b)) = (
-                (bytes[i + 1] as char).to_digit(16),
-                (bytes[i + 2] as char).to_digit(16),
-            ) {
-                decoded.push((a * 16 + b) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        decoded.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
+    decode_segment(segment)
 }
 
 pub fn protected(entry: &Entry) -> bool {
@@ -44,27 +32,30 @@ pub fn protected(entry: &Entry) -> bool {
     })
 }
 
-pub fn sidecar<'a>(script: &Entry, entries: &'a [Entry]) -> Option<&'a Entry> {
-    let file = leaf(script);
-    if script.directory
-        || !(file.to_ascii_lowercase().ends_with(".sh")
-            || file.to_ascii_lowercase().ends_with(".ps1"))
-    {
-        return None;
-    }
-    let (stem, _) = file.rsplit_once('.')?;
-    let target = format!("{stem}.txt");
+/// Description file of each script of a folder: `backup.txt` beside `backup.sh`.
+pub fn sidecars(entries: &[Entry]) -> HashMap<Url, Url> {
+    let texts: HashMap<String, &Url> = entries
+        .iter()
+        .filter(|entry| !entry.directory && !protected(entry))
+        .map(|entry| (leaf(entry), &entry.url))
+        .collect();
     entries
         .iter()
-        .find(|entry| !entry.directory && !protected(entry) && leaf(entry) == target)
+        .filter(|entry| is_script(entry))
+        .filter_map(|entry| {
+            let file = leaf(entry);
+            let (stem, _) = file.rsplit_once('.')?;
+            let text = texts.get(&format!("{stem}.txt"))?;
+            Some((entry.url.clone(), (*text).clone()))
+        })
+        .collect()
 }
 
 pub fn clean(bytes: &[u8]) -> Result<String, &'static str> {
     if bytes.len() > LIMIT {
-        return Err("Description trop volumineuse (32 Kio maximum).");
+        return Err(t().description_too_large);
     }
-    let text =
-        std::str::from_utf8(bytes).map_err(|_| "Description illisible : texte UTF-8 attendu.")?;
+    let text = std::str::from_utf8(bytes).map_err(|_| t().description_unreadable)?;
     let mut output = String::new();
     let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
     while let Some(c) = chars.next() {
@@ -89,7 +80,14 @@ pub fn clean(bytes: &[u8]) -> Result<String, &'static str> {
             output.push(c);
         }
     }
-    Ok(output.trim().to_string())
+    // Blank lines must not push the code out of sight.
+    let mut lines: Vec<&str> = Vec::new();
+    for line in output.trim().lines().map(str::trim_end) {
+        if !line.is_empty() || lines.last().is_some_and(|last| !last.is_empty()) {
+            lines.push(line);
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 pub enum Request {
@@ -141,7 +139,7 @@ impl Loader {
                 let Some(repo) = &repo else { continue };
                 let result = repo
                     .fetch_description(&url)
-                    .map_err(|_| "Description indisponible ou trop volumineuse.".to_string())
+                    .map_err(|_| t().description_unavailable.to_owned())
                     .and_then(|bytes| clean(&bytes).map_err(str::to_string));
                 if results.send((generation, url, result)).is_err() {
                     break;
@@ -167,16 +165,18 @@ mod tests {
     }
     #[test]
     fn sidecars_use_actual_filename_and_block_sensitive_names() {
-        let script = entry("Backup", "backup.sh");
         let entries = vec![
+            entry("Backup", "backup.sh"),
             entry("description", "backup.txt"),
+            entry("no", "other.sh"),
             entry("innocent", "%2Ehtaccess"),
             entry(".htpasswd", "other"),
         ];
-        assert_eq!(sidecar(&script, &entries).unwrap().url, entries[0].url);
-        assert!(protected(&entries[1]));
-        assert!(protected(&entries[2]));
-        assert!(sidecar(&entry("no", "other.sh"), &entries).is_none());
+        let sidecars = sidecars(&entries);
+        assert_eq!(sidecars.len(), 1);
+        assert_eq!(sidecars[&entries[0].url], entries[1].url);
+        assert!(protected(&entries[3]));
+        assert!(protected(&entries[4]));
     }
     #[test]
     fn descriptions_are_limited_utf8_and_cannot_emit_terminal_controls() {

@@ -10,16 +10,16 @@ The public installation site is the supported way to install MyEasyToolkit. GitH
 
 1. Follow the [installation guide](https://www.myeasytoolkit.com/en) for your platform.
 2. Run `myeasytoolkit` and choose **Local**, **HTTP**, or **GitHub**.
-3. Open and review the script’s code at its source. Then select the script in MyEasyToolkit and confirm execution.
+3. Open a script with Enter, review its code, then press `x` to run it.
 
 ```sh
 myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 ```
 
-Use the arrow keys and Enter to navigate, Space to select several scripts, and `q` to quit. Mouse support depends on the terminal. The built-in console shows script output and accepts input.
+Use the arrow keys to navigate, `/` to search, Space to select several scripts, and `q` to quit; `?` shows the help. Mouse support depends on the terminal. The built-in console shows script output and accepts input.
 
-![MyEasyToolkit 0.1.7 browsing an example folder in the terminal](docs/images/myeasytoolkit-terminal.png)
+![MyEasyToolkit showing the scripts of a folder, two of them checked, and the code of the highlighted one](docs/images/myeasytoolkit-terminal.png)
 
 ## Platforms and limits
 
@@ -30,7 +30,7 @@ Use the arrow keys and Enter to navigate, Space to select several scripts, and `
 
 Bash is required for `.sh` scripts and PowerShell for `.ps1` scripts. GitHub browsing uses the default branch of a public repository. GitHub rate limits apply. Remote scripts run with your account's permissions after confirmation. Only run code you have reviewed and trust. Use HTTPS for protected HTTP indexes.
 
-See the [detailed usage guide in French](docs/usage.fr.md) for filters, keyboard shortcuts, and batch execution.
+See the [detailed usage guide in French](docs/usage.fr.md) for search, keyboard shortcuts, and batch execution.
 
 ## Support and development
 

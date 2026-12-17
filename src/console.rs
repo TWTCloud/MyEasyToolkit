@@ -1,4 +1,15 @@
 //! Interactive script console. Output stays in the application's alternate screen.
+use crate::{
+    app::{Run, Tone},
+    cells::{compact_location, truncate, width},
+    keys::{Button, RERUN, SAVE},
+    location::location_label,
+    mouse::{Target, Zones},
+    paint::{key_label, piece, Painter},
+    script::prepare_script,
+    texts::{t, Problem, INTERRUPTED},
+    theme::Theme,
+};
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
     MouseEventKind,
@@ -6,11 +17,11 @@ use crossterm::event::{
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use ratatui::{
     backend::{Backend, ClearType, CrosstermBackend},
-    layout::{Constraint, Direction, Layout},
+    layout::{Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
-    Terminal,
+    widgets::Paragraph,
+    Frame, Terminal,
 };
 use std::{
     io::{self, Read, Write},
@@ -102,15 +113,16 @@ fn key_bytes(key: KeyEvent, application_cursor: bool) -> Vec<u8> {
     sequence.as_bytes().to_vec()
 }
 
-fn mouse_bytes(mouse: MouseEvent, screen: &vt100::Screen) -> Option<Vec<u8>> {
+/// Mouse position translated to the screen of the script, drawn at `area`.
+fn mouse_bytes(mouse: MouseEvent, screen: &vt100::Screen, area: Rect) -> Option<Vec<u8>> {
     use vt100::{MouseProtocolEncoding as Encoding, MouseProtocolMode as Mode};
     let mode = screen.mouse_protocol_mode();
     if mode == Mode::None {
         return None;
     }
     let (rows, cols) = screen.size();
-    let x = mouse.column.checked_sub(1)?;
-    let y = mouse.row.checked_sub(2)?;
+    let x = mouse.column.checked_sub(area.x)?;
+    let y = mouse.row.checked_sub(area.y)?;
     if x >= cols || y >= rows {
         return None;
     }
@@ -163,14 +175,42 @@ fn mouse_bytes(mouse: MouseEvent, screen: &vt100::Screen) -> Option<Vec<u8>> {
     }
 }
 
-fn size() -> io::Result<PtySize> {
+/// Title, rule, then the script on the full width, then its state and what can be done.
+struct Areas {
+    title: Rect,
+    rule: Rect,
+    screen: Rect,
+    footer: Rect,
+}
+
+impl Areas {
+    fn new(area: Rect) -> Self {
+        let row = |y: u16| Rect::new(area.x, area.y + y, area.width, 1).intersection(area);
+        Self {
+            title: row(0),
+            rule: row(1),
+            screen: Rect::new(
+                area.x,
+                area.y + 2,
+                area.width.max(1),
+                area.height.saturating_sub(3).max(1),
+            ),
+            footer: row(area.height.saturating_sub(1)),
+        }
+    }
+    fn pty_size(&self) -> PtySize {
+        PtySize {
+            rows: self.screen.height,
+            cols: self.screen.width,
+            pixel_width: 0,
+            pixel_height: 0,
+        }
+    }
+}
+
+fn areas() -> io::Result<Areas> {
     let (cols, rows) = crossterm::terminal::size()?;
-    Ok(PtySize {
-        rows: rows.saturating_sub(5).max(1),
-        cols: cols.saturating_sub(2).max(1),
-        pixel_width: 0,
-        pixel_height: 0,
-    })
+    Ok(Areas::new(Rect::new(0, 0, cols, rows)))
 }
 
 fn color(color: vt100::Color) -> Color {
@@ -222,26 +262,219 @@ fn render(screen: &vt100::Screen) -> Vec<Line<'static>> {
         .collect()
 }
 
-pub fn run(
-    name: &str,
-    command: &Command,
-    wait_for_user: bool,
-    pause_on_error: bool,
-) -> Result<(), String> {
-    run_inner(name, command, wait_for_user, pause_on_error).map_err(|e| format!("Console : {e}"))?
+/// How a script ended. `output` is its text, as it could be read by scrolling.
+pub struct Outcome {
+    pub code: u32,
+    pub duration: Duration,
+    pub output: String,
+    pub rerun: bool,
 }
 
-fn run_inner(
-    name: &str,
-    command: &Command,
-    wait_for_user: bool,
-    pause_on_error: bool,
-) -> io::Result<Result<(), String>> {
+/// Everything the history still holds, oldest line first.
+fn transcript(parser: &mut vt100::Parser) -> String {
+    let (rows, cols) = parser.screen().size();
+    let page = usize::from(rows);
+    let position = parser.screen().scrollback();
+    parser.set_scrollback(usize::MAX);
+    let mut above = parser.screen().scrollback();
+    let mut lines: Vec<String> = Vec::new();
+    loop {
+        parser.set_scrollback(above);
+        let visible = parser.screen().rows(0, cols);
+        lines.extend(visible.take(page).map(|line| line.trim_end().to_owned()));
+        if above == 0 {
+            break;
+        }
+        // The last page overlaps the one before when the history is not a whole number of pages.
+        if above < page {
+            lines.truncate(lines.len() - (page - above));
+        }
+        above = above.saturating_sub(page);
+    }
+    parser.set_scrollback(position);
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+/// Write an output next to where the tool was started, never over an existing file.
+pub fn save(script: &str, output: &str) -> (Tone, String) {
+    match write_new_file(&std::env::current_dir().unwrap_or_default(), script, output) {
+        Ok(file) => (Tone::Success, (t().output_saved)(&file)),
+        Err(error) => (Tone::Failure, (t().output_not_saved)(&error.to_string())),
+    }
+}
+
+fn write_new_file(folder: &std::path::Path, script: &str, output: &str) -> io::Result<String> {
+    // The name may come from a web page: keep it inside the folder.
+    let stem: String = script
+        .rsplit_once('.')
+        .map_or(script, |(stem, _)| stem)
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || "-_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // An output may contain secrets.
+        options.mode(0o600);
+    }
+    let mut copy = 1;
+    loop {
+        let name = match copy {
+            1 => format!("{stem}.log"),
+            _ => format!("{stem}-{copy}.log"),
+        };
+        match options.open(folder.join(&name)) {
+            Ok(mut file) => {
+                file.write_all(output.as_bytes())?;
+                file.write_all(b"\n")?;
+                return Ok(name);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => copy += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+struct State<'a> {
+    run: &'a Run,
+    parser: vt100::Parser,
+    elapsed: Duration,
+    /// Exit code, once all the output has been read.
+    ended: Option<u32>,
+    /// Ctrl+C was pressed: the exit code alone does not always tell.
+    interrupted: bool,
+    message: Option<(Tone, String)>,
+}
+
+impl State<'_> {
+    fn buttons(&self) -> Vec<Button> {
+        let t = t();
+        if self.ended.is_none() {
+            return Vec::new();
+        }
+        vec![
+            Button::new(KeyCode::Enter, t.go_back),
+            Button::new(RERUN, t.rerun),
+            Button::new(SAVE, t.save_output),
+            Button::new(KeyCode::PageUp, t.history),
+        ]
+    }
+}
+
+fn draw(frame: &mut Frame, state: &State, theme: Theme) -> Zones {
+    let t = t();
+    let areas = Areas::new(frame.area());
+    let mut painter = Painter::new(frame, theme);
+    let pad = || piece(" ", Style::new());
+
+    let elapsed = format!("{} ", (t.duration)(state.elapsed));
+    let mut title = vec![pad()];
+    if let Some((position, total)) = state.run.series {
+        title.push(piece(
+            format!("{}  ", (t.series_progress)(position, total)),
+            theme.accent(),
+        ));
+    }
+    let name = truncate(&state.run.entry.name, areas.title.width.into());
+    title.push(piece(name, theme.strong()));
+    let used = crate::paint::pieces_width(&title) + width(&elapsed) + 6;
+    let room = usize::from(areas.title.width).saturating_sub(used);
+    if room >= 20 {
+        let location = compact_location(&location_label(&state.run.entry.url), room);
+        title.push(piece(format!("   {location}"), theme.dim()));
+    }
+    painter.split_line(areas.title, title, vec![piece(elapsed, theme.dim())]);
+
+    painter.rule(areas.rule);
+    let hint = state
+        .ended
+        .filter(|code| *code != 0)
+        .map(|code| if state.interrupted { INTERRUPTED } else { code })
+        .and_then(t.exit_hint)
+        .map(str::to_owned);
+    let message = state
+        .message
+        .clone()
+        .or_else(|| hint.map(|hint| (Tone::Failure, hint)));
+    if let Some((tone, text)) = message {
+        let style = match tone {
+            Tone::Success => theme.success(),
+            Tone::Failure => theme.error(),
+            Tone::Neutral => theme.strong(),
+        };
+        let place = Rect::new(2, areas.rule.y, areas.rule.width.saturating_sub(4), 1);
+        painter.line(place, vec![piece(format!(" {text} "), style)]);
+    }
+
+    let screen = state.parser.screen();
+    let place = areas.screen.intersection(painter.frame.area());
+    painter
+        .frame
+        .render_widget(Paragraph::new(render(screen)), place);
+    if state.ended.is_none() && screen.scrollback() == 0 && !screen.hide_cursor() {
+        let (row, col) = screen.cursor_position();
+        if row < place.height && col < place.width {
+            painter
+                .frame
+                .set_cursor_position((place.x + col, place.y + row));
+        }
+    }
+
+    let (status, style) = match state.ended {
+        None => (
+            format!("{} {}", theme.spinner(state.elapsed), t.running),
+            theme.accent(),
+        ),
+        Some(0) => (
+            format!("{} {}", theme.success_glyph(), t.finished),
+            theme.success(),
+        ),
+        Some(code) => (
+            format!("{} {}", theme.failure_glyph(), (t.failed)(code)),
+            theme.error(),
+        ),
+    };
+    let rest = painter.line(
+        areas.footer,
+        vec![pad(), piece(status, style), piece("  ", Style::new())],
+    );
+    if state.ended.is_some() {
+        painter.buttons(rest, &state.buttons(), Some(0));
+    } else {
+        let interrupt = painter.shortcut("Ctrl+C", t.interrupt, false);
+        let rest = painter.group(rest, interrupt, Target::Key(KeyCode::Char('c')));
+        let history = format!("   {}+{}", t.shift, key_label(KeyCode::PageUp));
+        let history = painter.shortcut(&history, t.history, false);
+        painter.line(rest, history.into());
+    }
+    painter.zones
+}
+
+/// Run a confirmed script until it ends and, outside a series, until the user leaves it.
+pub fn run(run: &Run, theme: Theme) -> Result<Outcome, Problem> {
+    let (command, _temporary) = prepare_script(&run.entry, &run.code.bytes)?;
+    run_command(run, &command, theme).map_err(|error| (t().console_problem)(&error.to_string()))
+}
+
+fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     // This terminal shares the alternate screen with the explorer. Clear the
     // old frame before Ratatui compares against its initially empty buffer.
     clear_screen(&mut terminal)?;
-    let mut dimensions = size()?;
+    let mut dimensions = areas()?.pty_size();
     let pair = native_pty_system()
         .openpty(dimensions)
         .map_err(io::Error::other)?;
@@ -266,18 +499,23 @@ fn run_inner(
             }
         }
     });
-    let mut parser = vt100::Parser::new(dimensions.rows, dimensions.cols, HISTORY_LINES);
-    let mut completed = None;
-    let mut completed_at = None;
-    let result = (|| -> io::Result<Result<(), String>> {
+    let started = Instant::now();
+    let mut state = State {
+        run,
+        parser: vt100::Parser::new(dimensions.rows, dimensions.cols, HISTORY_LINES),
+        elapsed: Duration::ZERO,
+        ended: None,
+        interrupted: false,
+        message: None,
+    };
+    let mut completed: Option<(u32, Instant)> = None;
+    let result = (|| -> io::Result<bool> {
         loop {
             let mut disconnected = false;
             let mut queue_empty = false;
             for _ in 0..128 {
                 match rx.try_recv() {
-                    Ok(bytes) => {
-                        parser.process(&bytes);
-                    }
+                    Ok(bytes) => state.parser.process(&bytes),
                     Err(mpsc::TryRecvError::Empty) => {
                         queue_empty = true;
                         break;
@@ -289,169 +527,137 @@ fn run_inner(
                 }
             }
             if completed.is_none() {
-                completed = child.try_wait()?;
-                if completed.is_some() {
-                    completed_at = Some(Instant::now());
-                }
+                completed = child
+                    .try_wait()?
+                    .map(|status| (status.exit_code(), Instant::now()));
             }
-            let drained = completed.is_some()
-                && (disconnected
-                    || (queue_empty
-                        && completed_at
-                            .is_some_and(|at| at.elapsed() >= Duration::from_millis(500))));
-            if drained
-                && !wait_for_user
-                && (!pause_on_error || completed.as_ref().is_some_and(|s| s.success()))
-            {
-                let status = completed.as_ref().expect("drained implies completion");
-                return Ok(if status.success() {
-                    Ok(())
-                } else {
-                    Err(format!("code de sortie : {}", status.exit_code()))
-                });
-            }
-            terminal.draw(|frame| {
-                let area = frame.area();
-                let parts = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([
-                        Constraint::Length(1),
-                        Constraint::Min(3),
-                        Constraint::Length(2),
-                    ])
-                    .split(area);
-                frame.render_widget(
-                    Paragraph::new(format!(" MyEasyToolkit  /  Exécution  /  {name}"))
-                        .style(Style::default().add_modifier(Modifier::BOLD)),
-                    parts[0],
-                );
-                let block = Block::default().title(" Console ").borders(Borders::ALL);
-                let inner = block.inner(parts[1]);
-                frame.render_widget(
-                    Paragraph::new(render(parser.screen())).block(block),
-                    parts[1],
-                );
-                if !drained && parser.screen().scrollback() == 0 && !parser.screen().hide_cursor() {
-                    let (row, col) = parser.screen().cursor_position();
-                    if row < inner.height && col < inner.width {
-                        frame.set_cursor_position((inner.x + col, inner.y + row));
+            state.elapsed = completed.map_or_else(Instant::now, |(_, at)| at) - started;
+            if let Some((code, at)) = completed {
+                if disconnected || (queue_empty && at.elapsed() >= Duration::from_millis(500)) {
+                    state.ended = Some(code);
+                    // The report of the series gathers the outputs: no stop between scripts.
+                    if run.series.is_some() {
+                        return Ok(false);
                     }
                 }
-                let status = if let Some(status) = completed.as_ref().filter(|_| drained) {
-                    format!(
-                        "{}  ·  Entrée ou clic pour revenir  ·  Molette/PgUp/PgDn : historique",
-                        if status.success() {
-                            "Terminé".into()
-                        } else {
-                            format!("Échec (code {})", status.exit_code())
-                        }
-                    )
-                } else {
-                    "En cours  ·  Saisissez vos réponses dans la console  ·  Ctrl+C : interrompre"
-                        .into()
-                };
-                frame.render_widget(
-                    Paragraph::new(status).style(
-                        if completed.as_ref().is_some_and(|s| !s.success()) {
-                            Style::default().add_modifier(Modifier::BOLD)
-                        } else {
-                            Style::default()
-                        },
-                    ),
-                    parts[2],
-                );
-            })?;
+            }
+            let mut zones = Zones::default();
+            terminal.draw(|frame| zones = draw(frame, &state, theme))?;
             if !event::poll(Duration::from_millis(50))? {
                 continue;
             }
-            match event::read()? {
+            let mut event = event::read()?;
+            // A click on a written key is that key.
+            if let Event::Mouse(mouse) = event {
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                    let pressed = match zones.at(mouse.column, mouse.row) {
+                        Some((_, Target::Button(index))) => state
+                            .buttons()
+                            .get(*index)
+                            .map(|button| KeyEvent::new(button.key, KeyModifiers::NONE)),
+                        Some((_, Target::Key(code))) => {
+                            Some(KeyEvent::new(*code, KeyModifiers::CONTROL))
+                        }
+                        _ => None,
+                    };
+                    if let Some(key) = pressed {
+                        event = Event::Key(key);
+                    }
+                }
+            }
+            match event {
                 Event::Resize(_, _) => {
-                    let new_size = size()?;
-                    pair.master.resize(new_size).map_err(io::Error::other)?;
-                    parser.set_size(new_size.rows, new_size.cols);
-                    dimensions = new_size;
+                    dimensions = areas()?.pty_size();
+                    pair.master.resize(dimensions).map_err(io::Error::other)?;
+                    state.parser.set_size(dimensions.rows, dimensions.cols);
                     clear_screen(&mut terminal)?;
                 }
                 Event::Key(key) if key.kind == KeyEventKind::Press => {
-                    if drained && matches!(key.code, KeyCode::Enter | KeyCode::Esc) {
-                        break;
-                    }
+                    let ended = state.ended.is_some();
+                    let page = usize::from(dimensions.rows);
+                    let position = state.parser.screen().scrollback();
+                    let history = ended || key.modifiers.contains(KeyModifiers::SHIFT);
                     match key.code {
-                        KeyCode::PageUp
-                            if drained || key.modifiers.contains(KeyModifiers::SHIFT) =>
-                        {
-                            parser.set_scrollback(
-                                parser
-                                    .screen()
-                                    .scrollback()
-                                    .saturating_add(usize::from(dimensions.rows)),
-                            )
+                        KeyCode::PageUp if history => {
+                            state.parser.set_scrollback(position.saturating_add(page))
                         }
-                        KeyCode::PageDown
-                            if drained || key.modifiers.contains(KeyModifiers::SHIFT) =>
-                        {
-                            parser.set_scrollback(
-                                parser
-                                    .screen()
-                                    .scrollback()
-                                    .saturating_sub(usize::from(dimensions.rows)),
-                            )
+                        KeyCode::PageDown if history => {
+                            state.parser.set_scrollback(position.saturating_sub(page))
+                        }
+                        KeyCode::Up if ended => state.parser.set_scrollback(position + 1),
+                        KeyCode::Down if ended => {
+                            state.parser.set_scrollback(position.saturating_sub(1))
+                        }
+                        KeyCode::Home if ended => state.parser.set_scrollback(usize::MAX),
+                        KeyCode::End if ended => state.parser.set_scrollback(0),
+                        KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') if ended => {
+                            return Ok(false)
+                        }
+                        RERUN if ended => return Ok(true),
+                        SAVE if ended => {
+                            let output = transcript(&mut state.parser);
+                            state.message = Some(save(&run.entry.name, &output));
                         }
                         _ if completed.is_none() => {
-                            parser.set_scrollback(0);
-                            writer
-                                .write_all(&key_bytes(key, parser.screen().application_cursor()))?;
+                            state.interrupted |= key.code == KeyCode::Char('c')
+                                && key.modifiers.contains(KeyModifiers::CONTROL);
+                            state.parser.set_scrollback(0);
+                            let application = state.parser.screen().application_cursor();
+                            writer.write_all(&key_bytes(key, application))?;
                             writer.flush()?;
                         }
                         _ => {}
                     }
                 }
                 Event::Paste(text) if completed.is_none() => {
-                    parser.set_scrollback(0);
-                    if parser.screen().bracketed_paste() {
+                    state.parser.set_scrollback(0);
+                    let bracketed = state.parser.screen().bracketed_paste();
+                    if bracketed {
                         writer.write_all(b"\x1b[200~")?;
                     }
                     writer.write_all(text.as_bytes())?;
-                    if parser.screen().bracketed_paste() {
+                    if bracketed {
                         writer.write_all(b"\x1b[201~")?;
                     }
                     writer.flush()?;
                 }
                 Event::Mouse(mouse)
                     if completed.is_none()
-                        && parser.screen().mouse_protocol_mode()
+                        && state.parser.screen().mouse_protocol_mode()
                             != vt100::MouseProtocolMode::None =>
                 {
-                    if let Some(bytes) = mouse_bytes(mouse, parser.screen()) {
-                        writer.write_all(&bytes)?;
-                        writer.flush()?;
+                    let area = areas()?.screen;
+                    if area.contains(Position::new(mouse.column, mouse.row)) {
+                        if let Some(bytes) = mouse_bytes(mouse, state.parser.screen(), area) {
+                            writer.write_all(&bytes)?;
+                            writer.flush()?;
+                        }
                     }
                 }
-                Event::Mouse(mouse) => match mouse.kind {
-                    MouseEventKind::ScrollUp => {
-                        parser.set_scrollback(parser.screen().scrollback().saturating_add(3))
+                Event::Mouse(mouse) => {
+                    let position = state.parser.screen().scrollback();
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp => state.parser.set_scrollback(position + 3),
+                        MouseEventKind::ScrollDown => {
+                            state.parser.set_scrollback(position.saturating_sub(3))
+                        }
+                        _ => {}
                     }
-                    MouseEventKind::ScrollDown => {
-                        parser.set_scrollback(parser.screen().scrollback().saturating_sub(3))
-                    }
-                    MouseEventKind::Down(_) if drained => break,
-                    _ => {}
-                },
+                }
                 _ => {}
             }
         }
-        let status = completed.expect("a completed script is needed to close the console");
-        Ok(if status.success() {
-            Ok(())
-        } else {
-            Err(format!("code de sortie : {}", status.exit_code()))
-        })
     })();
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
     }
-    result
+    Ok(Outcome {
+        rerun: result?,
+        code: state.ended.unwrap_or(1),
+        duration: state.elapsed,
+        output: transcript(&mut state.parser),
+    })
 }
 
 #[cfg(test)]
@@ -482,5 +688,38 @@ mod tests {
         assert!(parser.screen().contents().contains("error"));
         parser.set_scrollback(2);
         assert!(parser.screen().contents().contains("first"));
+    }
+
+    #[test]
+    fn transcript_is_complete_whatever_the_history_length() {
+        for count in [1, 4, 5, 6, 9, 10, 11, 23] {
+            let expected: Vec<String> = (1..=count).map(|n| format!("ligne {n}")).collect();
+            let mut parser = vt100::Parser::new(5, 30, HISTORY_LINES);
+            parser.process(expected.join("\r\n").as_bytes());
+            assert_eq!(
+                transcript(&mut parser),
+                expected.join("\n"),
+                "{count} lignes"
+            );
+            parser.process(b"\r\n");
+            assert_eq!(
+                transcript(&mut parser),
+                expected.join("\n"),
+                "{count} lignes"
+            );
+        }
+    }
+
+    #[test]
+    fn outputs_are_saved_beside_each_other_and_stay_in_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let save = |name| write_new_file(folder.path(), name, "sortie").unwrap();
+        assert_eq!(save("essai.sh"), "essai.log");
+        assert_eq!(save("essai.sh"), "essai-2.log");
+        assert_eq!(save("../../.profile.sh"), "_______profile.log");
+        assert_eq!(
+            std::fs::read_to_string(folder.path().join("essai-2.log")).unwrap(),
+            "sortie\n"
+        );
     }
 }

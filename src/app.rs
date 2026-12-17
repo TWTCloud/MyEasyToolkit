@@ -1,0 +1,1278 @@
+//! State of the interface and everything that can change it, without drawing or waiting.
+use crate::{
+    code::{page, Code, Line, Reader},
+    console::Outcome,
+    description,
+    input::Input,
+    location::{location_label, short_label, source_for, Source},
+    mouse::Zones,
+    repository::{github_url, normalize_url, Entry, FetchError, Repository},
+    script::{is_script, shell, Interpreters, Shell},
+    texts::{t, Problem},
+    theme::Theme,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{mpsc, Arc},
+    thread,
+    time::{Duration, Instant},
+};
+use url::Url;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    List,
+    Actions,
+    Sources,
+    Path,
+    Search,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Parent,
+    /// Index into `App::entries`.
+    Entry(usize),
+}
+
+/// Work that needs the contents of a location, possibly after a network request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Open(Url),
+    OpenRoot(Url),
+    Read(Entry),
+    RunSeriesStep(Entry),
+}
+
+impl Action {
+    pub fn url(&self) -> &Url {
+        match self {
+            Self::Open(url) | Self::OpenRoot(url) => url,
+            Self::Read(entry) | Self::RunSeriesStep(entry) => &entry.url,
+        }
+    }
+    fn opens_folder(&self) -> bool {
+        matches!(self, Self::Open(_) | Self::OpenRoot(_))
+    }
+}
+
+pub enum Fetched {
+    Folder(Vec<Entry>),
+    File(Arc<Code>),
+}
+
+pub struct Loading {
+    pub action: Action,
+    pub started: Instant,
+    receiver: mpsc::Receiver<Result<Fetched, FetchError>>,
+}
+
+/// One line of text with its two buttons.
+#[derive(Default)]
+pub struct Form {
+    pub input: Input,
+    pub problem: Option<Problem>,
+}
+
+pub enum Contents {
+    Loading,
+    Ready(Arc<Code>),
+    Failed(Problem),
+}
+
+/// A script opened for reading: the only place from which a single script can be run.
+pub struct Sheet {
+    pub entry: Entry,
+    pub contents: Contents,
+    pub reader: Reader,
+    /// Opened from the series: it is read there, and run with the others.
+    pub in_series: bool,
+    /// Whether the description was already part of the page.
+    pub described: bool,
+}
+
+pub struct Report {
+    pub steps: Vec<Step>,
+    pub cursor: usize,
+}
+
+pub enum Dialog {
+    Address {
+        source: Source,
+        form: Form,
+    },
+    Username {
+        action: Action,
+        form: Form,
+    },
+    Password {
+        action: Action,
+        username: String,
+        form: Form,
+    },
+    Script(Sheet),
+    Series {
+        cursor: usize,
+    },
+    Report(Report),
+    Output {
+        name: String,
+        text: String,
+        reader: Reader,
+    },
+    Problem {
+        problem: Problem,
+        retry: Option<Action>,
+    },
+    Help(Reader),
+    Quit,
+}
+
+/// A dialog and its focused button; `None` leaves the focus on its field, text or list.
+pub struct Overlay {
+    pub dialog: Dialog,
+    pub button: Option<usize>,
+    /// Since when the question to run is on screen, or was last answered too early.
+    pub asked: Option<Instant>,
+}
+
+/// Longer than a double click, and than the time before a key held down repeats itself.
+const ANSWER_DELAY: Duration = Duration::from_millis(800);
+
+impl Overlay {
+    /// The gesture that opens a question must not answer it as well.
+    pub fn answerable(&self) -> bool {
+        self.asked
+            .is_some_and(|asked| asked.elapsed() >= ANSWER_DELAY)
+    }
+}
+
+pub enum StepResult {
+    Finished,
+    Failed(u32),
+    NotStarted(Problem),
+    NotRun,
+}
+
+pub struct Step {
+    pub entry: Entry,
+    pub result: StepResult,
+    pub duration: Duration,
+    pub output: String,
+}
+
+pub struct Series {
+    pub entries: Vec<Entry>,
+    pub steps: Vec<Step>,
+    pub stop_on_error: bool,
+}
+
+/// A confirmed script, ready for the console.
+pub struct Run {
+    pub entry: Entry,
+    pub code: Arc<Code>,
+    pub series: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Neutral,
+    Success,
+    Failure,
+}
+
+pub struct Notice {
+    pub tone: Tone,
+    pub text: String,
+}
+
+/// What the compatibility filter leaves out of the current folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hidden {
+    pub bash: usize,
+    pub powershell: usize,
+    pub others: usize,
+}
+
+/// Contents shown beside the list for the highlighted file.
+pub struct Preview {
+    pub url: Url,
+    pub contents: Option<Result<Arc<Code>, Problem>>,
+    pub reader: Reader,
+    described: bool,
+}
+
+pub struct App {
+    pub repo: Repository,
+    pub interpreters: Interpreters,
+    pub theme: Theme,
+
+    pub root: Option<Url>,
+    /// Folder where the source was opened: Escape never climbs above it.
+    opened: Option<Url>,
+    pub current: Option<Url>,
+    pub entries: Vec<Entry>,
+    /// Description file of each script of the current folder.
+    sidecars: HashMap<Url, Url>,
+    pub rows: Vec<Row>,
+    pub cursor: usize,
+    pub offset: usize,
+    /// Visible rows of the list, known once it is drawn.
+    pub page: usize,
+    pub show_all: bool,
+    pub hidden: Hidden,
+    pub query: Input,
+    pub preview: Option<Preview>,
+
+    listings: HashMap<Url, Vec<Entry>>,
+    codes: HashMap<Url, Arc<Code>>,
+    /// Each script as it was last shown for reading: a series runs nothing else.
+    last_read: HashMap<Url, Arc<Code>>,
+    last_addresses: HashMap<&'static str, String>,
+    descriptions: HashMap<Url, Result<String, String>>,
+    loader: description::Loader,
+    description_generation: u64,
+
+    pub focus: Focus,
+    /// Item reached with the arrows inside the sources, the path or the actions.
+    pub focus_index: usize,
+    pub overlays: Vec<Overlay>,
+    pub loading: Option<Loading>,
+    pub notice: Option<Notice>,
+
+    pub selection: Vec<Entry>,
+    cleared: Vec<Entry>,
+    pub stop_on_error: bool,
+    pub series: Option<Series>,
+    run: Option<Run>,
+
+    pub zones: Zones,
+    pub hover: Option<(u16, u16)>,
+    pub dragging: bool,
+    pub needs_clear: bool,
+    pub quit: bool,
+}
+
+impl App {
+    pub fn new() -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            repo: Repository::new()?,
+            interpreters: Interpreters::detect(),
+            theme: Theme::from_env(),
+            root: None,
+            opened: None,
+            current: None,
+            entries: Vec::new(),
+            sidecars: HashMap::new(),
+            rows: Vec::new(),
+            cursor: 0,
+            offset: 0,
+            page: 1,
+            show_all: false,
+            hidden: Hidden::default(),
+            query: Input::default(),
+            preview: None,
+            listings: HashMap::new(),
+            codes: HashMap::new(),
+            last_read: HashMap::new(),
+            last_addresses: HashMap::new(),
+            descriptions: HashMap::new(),
+            loader: description::Loader::new(),
+            description_generation: 0,
+            focus: Focus::List,
+            focus_index: 0,
+            overlays: Vec::new(),
+            loading: None,
+            notice: None,
+            selection: Vec::new(),
+            cleared: Vec::new(),
+            stop_on_error: true,
+            series: None,
+            run: None,
+            zones: Zones::default(),
+            hover: None,
+            dragging: false,
+            needs_clear: false,
+            quit: false,
+        })
+    }
+
+    // ---- Requests -------------------------------------------------------------------------
+
+    pub fn request(&mut self, action: Action) {
+        let url = action.url().clone();
+        if action.opens_folder() {
+            if let Some(entries) = self.listings.get(&url) {
+                let entries = entries.clone();
+                return self.finish(action, Ok(Fetched::Folder(entries)));
+            }
+        } else if let Some(code) = self.codes.get(&url) {
+            let code = code.clone();
+            return self.finish(action, Ok(Fetched::File(code)));
+        }
+        if url.scheme() == "file" {
+            let result = fetch(&self.repo, &action);
+            return self.finish(action, result);
+        }
+        let (sender, receiver) = mpsc::channel();
+        let repo = self.repo.clone();
+        self.loading = Some(Loading {
+            action: action.clone(),
+            started: Instant::now(),
+            receiver,
+        });
+        // A canceled request ends on its own timeout; nobody listens to its result.
+        thread::spawn(move || {
+            let _ = sender.send(fetch(&repo, &action));
+        });
+    }
+
+    /// Collect what background work has finished. Called before every frame.
+    pub fn poll(&mut self) {
+        while let Ok((generation, url, result)) = self.loader.results.try_recv() {
+            if generation == self.description_generation {
+                self.descriptions.insert(url, result);
+            }
+        }
+        if let Some(loading) = &self.loading {
+            if let Ok(result) = loading.receiver.try_recv() {
+                let action = self.loading.take().expect("loading is set").action;
+                self.finish(action, result);
+            }
+        }
+    }
+
+    fn finish(&mut self, action: Action, result: Result<Fetched, FetchError>) {
+        match result {
+            Ok(Fetched::Folder(entries)) => {
+                let is_root = matches!(action, Action::OpenRoot(_));
+                self.show_folder(action.url().clone(), entries, is_root);
+            }
+            Ok(Fetched::File(code)) => match action {
+                Action::RunSeriesStep(entry) => self.start_series_step(entry, code),
+                _ => {
+                    if action.url().scheme() != "file" {
+                        self.codes.insert(action.url().clone(), code.clone());
+                    }
+                    self.show_code(action.url(), Contents::Ready(code));
+                }
+            },
+            Err(FetchError::Unauthorized) => {
+                let refused = self.repo.has_credentials(action.url());
+                self.push(Dialog::Username {
+                    action,
+                    form: Form {
+                        problem: refused.then(|| t().credentials_refused.problem()),
+                        ..Form::default()
+                    },
+                });
+            }
+            Err(FetchError::Failed(problem)) => match action {
+                Action::RunSeriesStep(entry) => self.end_series_step(
+                    entry,
+                    StepResult::NotStarted(problem),
+                    Duration::ZERO,
+                    String::new(),
+                ),
+                Action::Read(entry) => self.show_code(&entry.url, Contents::Failed(problem)),
+                action => {
+                    if let Some(form) = self.address_form() {
+                        form.problem = Some(problem);
+                    } else {
+                        self.push(Dialog::Problem {
+                            problem,
+                            retry: Some(action),
+                        });
+                    }
+                }
+            },
+        }
+    }
+
+    pub fn cancel_loading(&mut self) {
+        let Some(loading) = self.loading.take() else {
+            return;
+        };
+        if matches!(loading.action, Action::RunSeriesStep(_)) {
+            self.end_series();
+        } else {
+            self.say(Tone::Neutral, t().canceled);
+        }
+    }
+
+    // ---- Folders --------------------------------------------------------------------------
+
+    fn show_folder(&mut self, url: Url, entries: Vec<Entry>, is_root: bool) {
+        if url.scheme() != "file" {
+            self.listings.insert(url.clone(), entries.clone());
+        }
+        let source = source_for(&url);
+        if is_root {
+            self.opened = Some(url.clone());
+            self.root = Some(local_root(&url).unwrap_or_else(|| url.clone()));
+            if source != Source::Local {
+                let address = location_label(&url);
+                self.last_addresses.insert((t().source)(source), address);
+            }
+        }
+        let previous = self.current.replace(url.clone());
+        let highlighted = self.highlighted().map(|entry| entry.url.clone());
+        self.sidecars = description::sidecars(&entries);
+        self.entries = entries;
+        self.overlays
+            .retain(|overlay| !matches!(overlay.dialog, Dialog::Address { .. }));
+        self.query.clear();
+        self.focus(Focus::List);
+        self.notice = None;
+        self.offset = 0;
+        self.cursor = 0;
+        // Refreshing keeps the place; going up highlights the folder just left.
+        let target = if previous == Some(url) {
+            highlighted
+        } else {
+            previous
+        };
+        self.update_rows(target.as_ref());
+        self.load_descriptions();
+    }
+
+    pub fn at_root(&self) -> bool {
+        self.current == self.root
+    }
+
+    /// Rebuild the visible rows, keeping `target` highlighted when it is still there.
+    fn update_rows(&mut self, target: Option<&Url>) {
+        let terms: Vec<String> = self
+            .query
+            .text
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        let mut hidden = Hidden::default();
+        let mut rows = Vec::new();
+        if terms.is_empty() && !self.at_root() {
+            rows.push(Row::Parent);
+        }
+        let described: HashSet<&Url> = self.sidecars.values().collect();
+        let mut matching = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if description::protected(entry)
+                || !self.show_all && self.hides(entry, &described, &mut hidden)
+            {
+                continue;
+            }
+            let name = entry.name.to_lowercase();
+            if terms.iter().all(|term| name.contains(term.as_str())) {
+                let starts = terms.first().is_some_and(|term| name.starts_with(term));
+                matching.push((!starts, index));
+            }
+        }
+        if !terms.is_empty() {
+            matching.sort_by_key(|(rank, _)| *rank);
+        }
+        rows.extend(matching.into_iter().map(|(_, index)| Row::Entry(index)));
+        self.rows = rows;
+        self.hidden = hidden;
+        let first = usize::from(self.rows.first() == Some(&Row::Parent) && self.rows.len() > 1);
+        self.cursor = target
+            .and_then(|url| {
+                self.rows
+                    .iter()
+                    .position(|row| matches!(row, Row::Entry(i) if self.entries[*i].url == *url))
+            })
+            .unwrap_or(first);
+    }
+
+    /// Whether the compatibility filter hides an entry, counting it when it does.
+    fn hides(&self, entry: &Entry, described: &HashSet<&Url>, hidden: &mut Hidden) -> bool {
+        let dotted = entry.name.starts_with('.') || description::leaf(entry).starts_with('.');
+        if !dotted && (entry.directory || self.interpreters.supports(entry)) {
+            return false;
+        }
+        match shell(entry) {
+            Some(Shell::Bash) if !dotted => hidden.bash += 1,
+            Some(Shell::PowerShell) if !dotted => hidden.powershell += 1,
+            // A description is already shown with its script.
+            _ if described.contains(&entry.url) => {}
+            _ => hidden.others += 1,
+        }
+        true
+    }
+
+    pub fn highlighted(&self) -> Option<&Entry> {
+        match self.rows.get(self.cursor)? {
+            Row::Parent => None,
+            Row::Entry(index) => self.entries.get(*index),
+        }
+    }
+
+    pub fn toggle_filter(&mut self) {
+        self.show_all = !self.show_all;
+        self.keep_place();
+        self.load_descriptions();
+    }
+
+    fn keep_place(&mut self) {
+        let target = self.highlighted().map(|entry| entry.url.clone());
+        self.update_rows(target.as_ref());
+    }
+
+    pub fn search_changed(&mut self) {
+        self.offset = 0;
+        self.update_rows(None);
+    }
+
+    pub fn clear_search(&mut self) {
+        self.query.clear();
+        self.keep_place();
+        self.focus(Focus::List);
+    }
+
+    pub fn move_cursor(&mut self, delta: isize) {
+        self.cursor = self
+            .cursor
+            .saturating_add_signed(delta)
+            .min(self.rows.len().saturating_sub(1));
+    }
+
+    /// Scroll the list like a page; the highlight stays inside what is visible.
+    pub fn scroll_list(&mut self, delta: isize) {
+        let last = self.rows.len().saturating_sub(self.page);
+        self.offset = self.offset.saturating_add_signed(delta).min(last);
+        self.cursor = self
+            .cursor
+            .clamp(self.offset, self.offset + self.page.saturating_sub(1))
+            .min(self.rows.len().saturating_sub(1));
+    }
+
+    pub fn open_highlighted(&mut self) {
+        if self.rows.get(self.cursor) == Some(&Row::Parent) {
+            return self.parent();
+        }
+        let Some(entry) = self.highlighted().cloned() else {
+            return;
+        };
+        if entry.directory {
+            self.request(Action::Open(entry.url));
+        } else {
+            self.read(entry, false);
+        }
+    }
+
+    pub fn parent(&mut self) {
+        let (Some(current), Some(root)) = (&self.current, &self.root) else {
+            return;
+        };
+        if current == root {
+            return;
+        }
+        if let Ok(url) = current.join("../") {
+            if url.path().starts_with(root.path()) {
+                self.request(Action::Open(url));
+            }
+        }
+    }
+
+    /// Escape in the list: undo the search, then climb back to where the source was opened.
+    pub fn back(&mut self) {
+        if !self.query.text.is_empty() {
+            return self.clear_search();
+        }
+        let below = match (&self.current, &self.opened) {
+            (Some(current), Some(opened)) => {
+                current != opened && current.as_str().starts_with(opened.as_str())
+            }
+            _ => false,
+        };
+        if below {
+            self.parent();
+        } else {
+            let key = (t().key)(crossterm::event::KeyCode::Char('q'));
+            self.say(Tone::Neutral, (t().escape_does_not_quit)(&key));
+        }
+    }
+
+    pub fn refresh(&mut self) {
+        if let Some(url) = self.current.clone() {
+            self.listings.remove(&url);
+            self.codes.clear();
+            self.preview = None;
+            self.request(Action::Open(url));
+        }
+    }
+
+    // ---- Sources --------------------------------------------------------------------------
+
+    pub fn active_source(&self) -> Source {
+        self.current.as_ref().map_or(Source::Local, source_for)
+    }
+
+    pub fn choose_source(&mut self, source: Source) {
+        self.overlays
+            .retain(|overlay| !matches!(overlay.dialog, Dialog::Address { .. }));
+        self.loading = None;
+        if source == Source::Local {
+            let folder = std::env::current_dir()
+                .ok()
+                .and_then(|path| Url::from_directory_path(path).ok());
+            match folder {
+                Some(url) => self.request(Action::OpenRoot(url)),
+                None => self.push(Dialog::Problem {
+                    problem: t().no_current_folder.problem(),
+                    retry: None,
+                }),
+            }
+            return;
+        }
+        let address = match &self.current {
+            Some(url) if source_for(url) == source => location_label(url),
+            _ => self
+                .last_addresses
+                .get((t().source)(source))
+                .cloned()
+                .unwrap_or_else(|| address_prefix(source).to_owned()),
+        };
+        self.edit_address(source, &address);
+    }
+
+    pub fn edit_address(&mut self, source: Source, address: &str) {
+        let mut form = Form::default();
+        form.input.insert(address);
+        self.push(Dialog::Address { source, form });
+    }
+
+    /// Open the address given on the command line, or the current folder.
+    pub fn start(&mut self, address: Option<&str>) {
+        let Some(address) = address else {
+            return self.choose_source(Source::Local);
+        };
+        let source = if is_github_page(address) {
+            Source::Github
+        } else {
+            Source::Http
+        };
+        self.edit_address(source, address);
+        self.submit_address();
+    }
+
+    pub fn submit_address(&mut self) {
+        let Some(Overlay {
+            dialog: Dialog::Address { source, form },
+            button,
+            ..
+        }) = self.overlays.last_mut()
+        else {
+            return;
+        };
+        let text = form.input.text.trim();
+        let url = if *source == Source::Github || is_github_page(text) {
+            github_url(text)
+        } else {
+            normalize_url(text)
+        };
+        *button = None;
+        match url {
+            Ok(url) => {
+                form.problem = None;
+                // An address typed again is loaded again.
+                self.listings.remove(&url);
+                self.request(Action::OpenRoot(url));
+            }
+            Err(problem) => form.problem = Some(problem),
+        }
+    }
+
+    fn address_form(&mut self) -> Option<&mut Form> {
+        match self.overlays.last_mut() {
+            Some(Overlay {
+                dialog: Dialog::Address { form, .. },
+                ..
+            }) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// Leaving the address without any folder behind it falls back to the local one.
+    pub fn close_address(&mut self) {
+        self.overlays.pop();
+        if self.current.is_none() {
+            self.choose_source(Source::Local);
+        }
+    }
+
+    // ---- Credentials ----------------------------------------------------------------------
+
+    pub fn submit_login(&mut self) {
+        match self.overlays.pop().map(|overlay| overlay.dialog) {
+            Some(Dialog::Username { action, mut form }) => self.push(Dialog::Password {
+                action,
+                username: form.input.take(),
+                form: Form::default(),
+            }),
+            Some(Dialog::Password {
+                action,
+                username,
+                mut form,
+            }) => {
+                let scope = if action.opens_folder() {
+                    action.url().clone()
+                } else {
+                    action.url().join("./").expect("a file URL has a parent")
+                };
+                self.repo.authenticate(scope, username, form.input.take());
+                self.request(action);
+                self.load_descriptions();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn cancel_login(&mut self) {
+        let overlay = self.overlays.pop();
+        self.say(Tone::Neutral, t().login_canceled);
+        let Some(Dialog::Username { action, .. } | Dialog::Password { action, .. }) =
+            overlay.map(|overlay| overlay.dialog)
+        else {
+            return;
+        };
+        match action {
+            Action::RunSeriesStep(_) => self.end_series(),
+            // The sheet waits for a code that will not come.
+            Action::Read(_) => {
+                self.overlays.pop();
+            }
+            _ if self.current.is_none() && self.overlays.is_empty() => {
+                self.choose_source(Source::Local)
+            }
+            _ => {}
+        }
+    }
+
+    // ---- Descriptions and code ------------------------------------------------------------
+
+    fn load_descriptions(&mut self) {
+        self.description_generation = self.description_generation.wrapping_add(1);
+        self.descriptions.clear();
+        let mut urls = Vec::new();
+        for row in &self.rows {
+            let Row::Entry(index) = row else { continue };
+            if let Some(sidecar) = self.sidecars.get(&self.entries[*index].url) {
+                if !urls.contains(sidecar) {
+                    urls.push(sidecar.clone());
+                }
+            }
+        }
+        let _ = self.loader.requests.send(description::Request::Replace(
+            self.description_generation,
+            Arc::new(self.repo.clone()),
+            urls,
+        ));
+    }
+
+    /// `None` when the script has no description in the current folder.
+    pub fn description(&self, entry: &Entry) -> Option<&str> {
+        let sidecar = self.sidecars.get(&entry.url)?;
+        Some(match self.descriptions.get(sidecar) {
+            Some(Ok(text)) if text.is_empty() => t().description_empty,
+            Some(Ok(text) | Err(text)) => text,
+            None => t().description_loading,
+        })
+    }
+
+    pub fn summary(&self, entry: &Entry) -> Option<&str> {
+        let sidecar = self.sidecars.get(&entry.url)?;
+        let text = self.descriptions.get(sidecar)?.as_ref().ok()?;
+        text.lines().find(|line| !line.trim().is_empty())
+    }
+
+    fn description_is_ready(&self, entry: &Entry) -> bool {
+        self.sidecars
+            .get(&entry.url)
+            .is_some_and(|sidecar| self.descriptions.contains_key(sidecar))
+    }
+
+    /// Prepare the page shown beside the list. Local files are read as the highlight moves;
+    /// a server is only contacted when the user opens the script.
+    pub fn update_preview(&mut self) {
+        let Some(entry) = self.highlighted().filter(|entry| !entry.directory).cloned() else {
+            self.preview = None;
+            return;
+        };
+        if self
+            .preview
+            .as_ref()
+            .is_none_or(|preview| preview.url != entry.url)
+        {
+            let contents = if entry.url.scheme() == "file" {
+                Some(match self.repo.read(&entry.url) {
+                    Ok(code) => Ok(Arc::new(code)),
+                    Err(FetchError::Failed(problem)) => Err(problem),
+                    Err(FetchError::Unauthorized) => Err(t().invalid_path.problem()),
+                })
+            } else {
+                None
+            };
+            if let Some(sidecar) = self.sidecars.get(&entry.url) {
+                let _ = self.loader.requests.send(description::Request::Prioritize(
+                    self.description_generation,
+                    sidecar.clone(),
+                ));
+            }
+            self.preview = Some(Preview {
+                url: entry.url.clone(),
+                contents,
+                reader: Reader::default(),
+                described: false,
+            });
+            self.fill_preview(&entry);
+        }
+        let described = self.description_is_ready(&entry);
+        let known = self.codes.get(&entry.url).cloned();
+        let preview = self.preview.as_mut().expect("preview was just set");
+        if preview.contents.is_none() && known.is_some() {
+            preview.contents = known.map(Ok);
+        } else if preview.described == described {
+            return;
+        }
+        preview.described = described;
+        self.fill_preview(&entry);
+    }
+
+    fn fill_preview(&mut self, entry: &Entry) {
+        let description = self.description(entry).map(str::to_owned);
+        if let Some(preview) = &mut self.preview {
+            let code = match &preview.contents {
+                Some(Ok(code)) => Some(code.as_ref()),
+                _ => None,
+            };
+            preview.reader.set_lines(page(description.as_deref(), code));
+        }
+    }
+
+    pub fn read(&mut self, entry: Entry, in_series: bool) {
+        self.push(Dialog::Script(Sheet {
+            entry: entry.clone(),
+            contents: Contents::Loading,
+            reader: Reader::default(),
+            in_series,
+            described: false,
+        }));
+        self.request(Action::Read(entry));
+    }
+
+    fn sheet(&mut self) -> Option<&mut Sheet> {
+        self.overlays
+            .iter_mut()
+            .rev()
+            .find_map(|overlay| match &mut overlay.dialog {
+                Dialog::Script(sheet) => Some(sheet),
+                _ => None,
+            })
+    }
+
+    fn show_code(&mut self, url: &Url, contents: Contents) {
+        if let Contents::Ready(code) = &contents {
+            self.last_read.insert(url.clone(), code.clone());
+        }
+        for overlay in &mut self.overlays {
+            match &mut overlay.dialog {
+                Dialog::Script(sheet) if sheet.entry.url == *url => {
+                    sheet.contents = contents;
+                    overlay.asked = None;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        self.fill_sheet();
+    }
+
+    fn fill_sheet(&mut self) {
+        let Some(entry) = self.sheet().map(|sheet| sheet.entry.clone()) else {
+            return;
+        };
+        let description = self.description(&entry).map(str::to_owned);
+        let described = self.description_is_ready(&entry);
+        if let Some(sheet) = self.sheet() {
+            let code = match &sheet.contents {
+                Contents::Ready(code) => Some(code.as_ref()),
+                _ => None,
+            };
+            let lines = page(description.as_deref(), code);
+            sheet.reader.set_lines(lines);
+            sheet.described = described;
+        }
+    }
+
+    /// A description may arrive after the sheet was opened.
+    pub fn update_sheet(&mut self) {
+        let Some(entry) = self.sheet().map(|sheet| sheet.entry.clone()) else {
+            return;
+        };
+        if self.description_is_ready(&entry) && self.sheet().is_some_and(|sheet| !sheet.described) {
+            self.fill_sheet();
+        }
+    }
+
+    pub fn retry_reading(&mut self) {
+        if let Some(sheet) = self.sheet() {
+            sheet.contents = Contents::Loading;
+            let entry = sheet.entry.clone();
+            self.request(Action::Read(entry));
+        }
+    }
+
+    /// The script on screen, if it can be run from there.
+    pub fn runnable(&self, sheet: &Sheet) -> Option<Arc<Code>> {
+        match &sheet.contents {
+            Contents::Ready(code)
+                if !sheet.in_series
+                    && !code.truncated()
+                    && self.interpreters.supports(&sheet.entry) =>
+            {
+                Some(code.clone())
+            }
+            _ => None,
+        }
+    }
+
+    // ---- Running --------------------------------------------------------------------------
+
+    pub fn run_sheet(&mut self) {
+        let Some(Overlay {
+            dialog: Dialog::Script(sheet),
+            ..
+        }) = self.overlays.last()
+        else {
+            return;
+        };
+        let Some(code) = self.runnable(sheet) else {
+            return;
+        };
+        let entry = sheet.entry.clone();
+        if !self.accept_answer() {
+            return;
+        }
+        // A local script runs from its own file: what was read must still be there.
+        if entry.url.scheme() == "file" {
+            match self.repo.read(&entry.url) {
+                Ok(now) if now == *code => {}
+                Ok(now) => {
+                    self.show_code(&entry.url, Contents::Ready(Arc::new(now)));
+                    return self.say(Tone::Failure, t().changed_since_read);
+                }
+                Err(_) => return self.retry_reading(),
+            }
+        }
+        self.overlays.pop();
+        self.run = Some(Run {
+            entry,
+            code,
+            series: None,
+        });
+    }
+
+    pub fn toggle(&mut self) {
+        let Some(entry) = self.highlighted().filter(|entry| is_script(entry)).cloned() else {
+            return;
+        };
+        match self.selection.iter().position(|item| item.url == entry.url) {
+            Some(index) => {
+                self.selection.remove(index);
+            }
+            None => self.selection.push(entry),
+        }
+        self.cleared.clear();
+    }
+
+    /// Clearing can be undone with the same key until the selection changes.
+    pub fn clear_selection(&mut self) {
+        if self.selection.is_empty() {
+            std::mem::swap(&mut self.selection, &mut self.cleared);
+            return;
+        }
+        self.cleared = std::mem::take(&mut self.selection);
+        let key = (t().key)(crossterm::event::KeyCode::Char('c'));
+        self.say(
+            Tone::Neutral,
+            (t().selection_cleared)(self.cleared.len(), &key),
+        );
+    }
+
+    /// Checked scripts first; without any, the highlighted one.
+    pub fn confirm_run(&mut self) {
+        if !self.selection.is_empty() {
+            self.push(Dialog::Series { cursor: 0 });
+        } else if let Some(entry) = self.highlighted().filter(|e| is_script(e)).cloned() {
+            self.read(entry, false);
+        } else {
+            self.say(Tone::Neutral, t().nothing_to_run);
+        }
+    }
+
+    /// An answer that comes too early is ignored, and the wait starts again.
+    pub fn accept_answer(&mut self) -> bool {
+        self.overlays.last_mut().is_some_and(|overlay| {
+            let accepted = overlay.answerable();
+            if !accepted {
+                overlay.asked = Some(Instant::now());
+            }
+            accepted
+        })
+    }
+
+    pub fn start_series(&mut self) {
+        self.overlays.pop();
+        if !self.selection.is_empty() {
+            self.series = Some(Series {
+                entries: self.selection.clone(),
+                steps: Vec::new(),
+                stop_on_error: self.stop_on_error,
+            });
+        }
+    }
+
+    /// The next script to hand to the console, once nothing else needs the screen.
+    pub fn next_run(&mut self) -> Option<Run> {
+        if self.run.is_none() && self.loading.is_none() && self.overlays.is_empty() {
+            let next = self
+                .series
+                .as_ref()
+                .and_then(|series| series.entries.get(series.steps.len()))
+                .cloned();
+            if let Some(entry) = next {
+                self.request(Action::RunSeriesStep(entry));
+            }
+        }
+        self.run.take()
+    }
+
+    fn start_series_step(&mut self, entry: Entry, code: Arc<Code>) {
+        let read = self.last_read.get(&entry.url);
+        let refusal = if code.truncated() {
+            Some((t().code_truncated)(code.bytes.len() as u64))
+        } else if read.is_some_and(|read| *read != code) {
+            Some(t().changed_before_series.problem())
+        } else {
+            None
+        };
+        if let Some(problem) = refusal {
+            let result = StepResult::NotStarted(problem);
+            return self.end_series_step(entry, result, Duration::ZERO, String::new());
+        }
+        if let Some(series) = &self.series {
+            self.run = Some(Run {
+                entry,
+                code,
+                series: Some((series.steps.len() + 1, series.entries.len())),
+            });
+        }
+    }
+
+    pub fn finish_run(&mut self, run: Run, outcome: Result<Outcome, Problem>) {
+        self.needs_clear = true;
+        // The next reading must see the script as it is then.
+        self.codes.remove(&run.entry.url);
+        self.preview = None;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(problem) if run.series.is_some() => {
+                return self.end_series_step(
+                    run.entry,
+                    StepResult::NotStarted(problem),
+                    Duration::ZERO,
+                    String::new(),
+                )
+            }
+            Err(problem) => {
+                return self.push(Dialog::Problem {
+                    problem,
+                    retry: None,
+                })
+            }
+        };
+        if run.series.is_some() {
+            let result = match outcome.code {
+                0 => StepResult::Finished,
+                code => StepResult::Failed(code),
+            };
+            return self.end_series_step(run.entry, result, outcome.duration, outcome.output);
+        }
+        if outcome.rerun {
+            return self.read(run.entry, false);
+        }
+        match outcome.code {
+            0 => self.say(
+                Tone::Success,
+                (t().run_finished)(&run.entry.name, outcome.duration),
+            ),
+            code => self.say(
+                Tone::Failure,
+                (t().run_failed)(&run.entry.name, code, outcome.duration),
+            ),
+        }
+    }
+
+    fn end_series_step(
+        &mut self,
+        entry: Entry,
+        result: StepResult,
+        duration: Duration,
+        output: String,
+    ) {
+        let Some(series) = self.series.as_mut() else {
+            return;
+        };
+        let failed = !matches!(result, StepResult::Finished);
+        series.steps.push(Step {
+            entry,
+            result,
+            duration,
+            output,
+        });
+        if failed && series.stop_on_error || series.steps.len() == series.entries.len() {
+            self.end_series();
+        }
+    }
+
+    /// Report every script of the series, including those that were not reached.
+    fn end_series(&mut self) {
+        let Some(series) = self.series.take() else {
+            return;
+        };
+        let mut steps = series.steps;
+        for entry in series.entries.into_iter().skip(steps.len()) {
+            steps.push(Step {
+                entry,
+                result: StepResult::NotRun,
+                duration: Duration::ZERO,
+                output: String::new(),
+            });
+        }
+        let cursor = steps
+            .iter()
+            .position(|step| {
+                matches!(
+                    step.result,
+                    StepResult::Failed(_) | StepResult::NotStarted(_)
+                )
+            })
+            .unwrap_or(0);
+        self.push(Dialog::Report(Report { steps, cursor }));
+    }
+
+    /// Open the output of a step, or the reason why there is none.
+    pub fn show_output(&mut self) {
+        let Some(Overlay {
+            dialog: Dialog::Report(report),
+            ..
+        }) = self.overlays.last()
+        else {
+            return;
+        };
+        let Some(step) = report.steps.get(report.cursor) else {
+            return;
+        };
+        let dialog = match &step.result {
+            StepResult::NotRun => return,
+            StepResult::NotStarted(problem) => Dialog::Problem {
+                problem: problem.clone(),
+                retry: None,
+            },
+            _ => {
+                let text = if step.output.trim().is_empty() {
+                    t().no_output
+                } else {
+                    &step.output
+                };
+                Dialog::Output {
+                    name: step.entry.name.clone(),
+                    text: step.output.clone(),
+                    reader: Reader::new(
+                        text.lines()
+                            .map(|line| Line::Output(line.to_owned()))
+                            .collect(),
+                    ),
+                }
+            }
+        };
+        self.push(dialog);
+    }
+
+    // ---- Dialogs, focus and messages ------------------------------------------------------
+
+    pub fn push(&mut self, dialog: Dialog) {
+        // Running or leaving is never the default answer: Enter alone goes back.
+        let button = match &dialog {
+            Dialog::Address { .. }
+            | Dialog::Username { .. }
+            | Dialog::Password { .. }
+            | Dialog::Series { .. }
+            | Dialog::Report(_) => None,
+            _ => Some(0),
+        };
+        self.overlays.push(Overlay {
+            dialog,
+            button,
+            asked: None,
+        });
+    }
+
+    pub fn ask_to_quit(&mut self) {
+        if self.selection.is_empty() {
+            self.quit = true;
+        } else {
+            self.push(Dialog::Quit);
+        }
+    }
+
+    pub fn focus(&mut self, focus: Focus) {
+        self.focus = focus;
+        self.focus_index = match focus {
+            Focus::Sources => self.active_source() as usize,
+            // The current folder is the last segment.
+            Focus::Path => usize::MAX,
+            _ => 0,
+        };
+    }
+
+    pub fn say(&mut self, tone: Tone, text: impl Into<String>) {
+        self.notice = Some(Notice {
+            tone,
+            text: text.into(),
+        });
+    }
+
+    pub fn loading_label(&self) -> Option<String> {
+        let loading = self.loading.as_ref()?;
+        Some((t().loading)(&short_label(loading.action.url())))
+    }
+}
+
+fn fetch(repo: &Repository, action: &Action) -> Result<Fetched, FetchError> {
+    if action.opens_folder() {
+        repo.list(action.url()).map(Fetched::Folder)
+    } else {
+        repo.read(action.url())
+            .map(|code| Fetched::File(Arc::new(code)))
+    }
+}
+
+/// A GitHub page is not a file index: its address means the repository.
+fn is_github_page(address: &str) -> bool {
+    normalize_url(address).is_ok_and(|url| url.host_str() == Some("github.com"))
+}
+
+fn address_prefix(source: Source) -> &'static str {
+    match source {
+        Source::Github => "https://github.com/",
+        _ => "https://",
+    }
+}
+
+/// A local source is opened in a folder but can be browsed up to the root of its disk.
+fn local_root(url: &Url) -> Option<Url> {
+    let path = url.to_file_path().ok()?;
+    Url::from_directory_path(path.ancestors().last()?).ok()
+}

@@ -1,9 +1,23 @@
-use reqwest::{blocking::Client, redirect::Policy, StatusCode};
+use crate::{
+    code::Code,
+    texts::{t, Problem},
+};
+use reqwest::{
+    blocking::{Client, Response},
+    redirect::Policy,
+    StatusCode,
+};
 use scraper::{Html, Selector};
-use std::{io::Read, time::Duration};
+use std::{
+    io::{ErrorKind, Read},
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use url::Url;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const DESCRIPTION_BYTES: u64 = 32 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -19,28 +33,35 @@ pub struct Credentials {
     pub password: String,
 }
 
+#[derive(Debug)]
 pub enum FetchError {
     Unauthorized,
-    Message(String),
+    Failed(Problem),
 }
 
-pub fn normalize_url(input: &str) -> Result<Url, String> {
+impl From<Problem> for FetchError {
+    fn from(problem: Problem) -> Self {
+        Self::Failed(problem)
+    }
+}
+
+pub fn normalize_url(input: &str) -> Result<Url, Problem> {
     let input = input.trim();
     let text = if input.contains("://") {
         input.to_owned()
     } else {
         format!("https://{input}")
     };
-    let mut url = Url::parse(&text).map_err(|e| format!("URL invalide : {e}"))?;
+    let mut url = Url::parse(&text).map_err(|_| t().invalid_address.problem())?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err("Utilisez une URL HTTP(S) sans identifiants intégrés.".into());
+        return Err(t().unsupported_address.problem());
     }
     if url.query().is_some() || url.fragment().is_some() {
-        return Err("L’URL du dépôt ne doit pas contenir de paramètres ni de fragment.".into());
+        return Err(t().address_with_parameters.problem());
     }
     if !url.path().ends_with('/') {
         url.set_path(&format!("{}/", url.path()));
@@ -49,10 +70,10 @@ pub fn normalize_url(input: &str) -> Result<Url, String> {
 }
 
 /// Convert a public GitHub repository URL into its contents API root.
-pub fn github_url(input: &str) -> Result<Url, String> {
+pub fn github_url(input: &str) -> Result<Url, Problem> {
     let url = normalize_url(input)?;
     if url.scheme() != "https" || url.host_str() != Some("github.com") {
-        return Err("Saisissez une adresse HTTPS de dépôt GitHub public.".into());
+        return Err(t().not_a_github_address.problem());
     }
     let parts: Vec<_> = url
         .path_segments()
@@ -61,10 +82,7 @@ pub fn github_url(input: &str) -> Result<Url, String> {
         .filter(|s| !s.is_empty())
         .collect();
     if parts.len() != 2 || parts[0].is_empty() || parts[1].trim_end_matches(".git").is_empty() {
-        return Err(
-            "Utilisez l’adresse d’un dépôt, par exemple https://github.com/proprietaire/depot"
-                .into(),
-        );
+        return Err(t().not_a_github_repository.problem());
     }
     let mut api = Url::parse("https://api.github.com/repos/").expect("constant URL");
     api.path_segments_mut()
@@ -102,14 +120,14 @@ fn github_request_url(url: &Url) -> Url {
     request_url
 }
 
-pub fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, String> {
+fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Problem> {
     let data: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|_| "Réponse GitHub illisible.".to_string())?;
+        serde_json::from_slice(bytes).map_err(|_| t().github_unreadable.problem())?;
     let items = data
         .as_array()
-        .ok_or_else(|| "GitHub n’a pas renvoyé une liste de fichiers.".to_string())?;
+        .ok_or_else(|| t().github_unreadable.problem())?;
     if items.len() >= 1000 {
-        return Err("GitHub limite les listes à 1 000 éléments : ce dossier est trop volumineux pour être affiché intégralement.".into());
+        return Err(t().github_folder_too_large.problem());
     }
     let mut entries = Vec::new();
     for item in items {
@@ -123,12 +141,12 @@ pub fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Stri
         };
         let mut url = base.clone();
         url.path_segments_mut()
-            .map_err(|_| "Adresse GitHub invalide.".to_string())?
+            .map_err(|_| t().invalid_address.problem())?
             .pop_if_empty()
             .push(name);
         if directory {
             url.path_segments_mut()
-                .map_err(|_| "Adresse GitHub invalide.".to_string())?
+                .map_err(|_| t().invalid_address.problem())?
                 .push("");
         }
         entries.push(Entry {
@@ -141,18 +159,14 @@ pub fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Stri
     Ok(entries)
 }
 
-pub fn local_listing(url: &Url) -> Result<Vec<Entry>, String> {
-    let path = url
-        .to_file_path()
-        .map_err(|_| "Chemin local invalide.".to_string())?;
+fn local_listing(url: &Url) -> Result<Vec<Entry>, Problem> {
+    let path = url.to_file_path().map_err(|_| t().invalid_path.problem())?;
     let mut entries = Vec::new();
-    for item in
-        std::fs::read_dir(&path).map_err(|e| format!("Lecture du dossier impossible : {e}"))?
-    {
-        let item = item.map_err(|e| format!("Lecture du dossier impossible : {e}"))?;
+    for item in std::fs::read_dir(&path).map_err(|e| local_problem(&path, &e))? {
+        let item = item.map_err(|e| local_problem(&path, &e))?;
         let kind = item
             .file_type()
-            .map_err(|e| format!("Lecture du fichier impossible : {e}"))?;
+            .map_err(|e| local_problem(&item.path(), &e))?;
         // Do not follow symlinks out of the chosen root.
         if !kind.is_dir() && !kind.is_file() {
             continue;
@@ -162,7 +176,7 @@ pub fn local_listing(url: &Url) -> Result<Vec<Entry>, String> {
         } else {
             Url::from_file_path(item.path())
         }
-        .map_err(|_| "Chemin local invalide.".to_string())?;
+        .map_err(|_| t().invalid_path.problem())?;
         entries.push(Entry {
             name: item.file_name().to_string_lossy().into_owned(),
             url,
@@ -171,6 +185,31 @@ pub fn local_listing(url: &Url) -> Result<Vec<Entry>, String> {
     }
     sort_entries(&mut entries);
     Ok(entries)
+}
+
+fn local_problem(path: &Path, error: &std::io::Error) -> Problem {
+    let name = path.display().to_string();
+    match error.kind() {
+        ErrorKind::PermissionDenied => (t().access_denied)(&name),
+        ErrorKind::NotFound => (t().missing)(&name),
+        _ => (t().unreadable)(&name, &error.to_string()),
+    }
+}
+
+/// At most `limit` bytes, with the real size of the file. Links are never followed.
+fn read_local(url: &Url, limit: u64) -> Result<(Vec<u8>, u64), Problem> {
+    let path = url.to_file_path().map_err(|_| t().invalid_path.problem())?;
+    let problem = |error: std::io::Error| local_problem(&path, &error);
+    let metadata = std::fs::symlink_metadata(&path).map_err(problem)?;
+    if !metadata.file_type().is_file() {
+        return Err(t().invalid_path.problem());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(limit).read_to_end(&mut bytes))
+        .map_err(problem)?;
+    let size = metadata.len().max(bytes.len() as u64);
+    Ok((bytes, size))
 }
 
 fn sort_entries(entries: &mut [Entry]) {
@@ -185,7 +224,7 @@ fn same_origin(a: &Url, b: &Url) -> bool {
     a.origin() == b.origin()
 }
 
-pub fn parse_listing(base: &Url, html: &str) -> Vec<Entry> {
+fn parse_listing(base: &Url, html: &str) -> Vec<Entry> {
     let document = Html::parse_document(html);
     let selector = Selector::parse("a[href]").expect("valid selector");
     let mut result: Vec<Entry> = Vec::new();
@@ -235,13 +274,12 @@ pub struct Repository {
     credentials: Vec<Credentials>,
 }
 impl Repository {
-    pub fn new() -> Result<Self, String> {
+    pub fn new() -> Result<Self, reqwest::Error> {
         let client = Client::builder()
-            .timeout(Duration::from_secs(20))
+            .timeout(TIMEOUT)
             .redirect(Policy::none())
             .user_agent(concat!("MyEasyToolkit/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| e.to_string())?;
+            .build()?;
         Ok(Self {
             client,
             credentials: Vec::new(),
@@ -255,107 +293,171 @@ impl Repository {
             password,
         });
     }
-    pub fn fetch(&self, url: &Url) -> Result<Vec<u8>, FetchError> {
-        self.fetch_with_accept(url, None, MAX_BYTES, None)
+    /// Whether a refused request was already sent with credentials for this location.
+    pub fn has_credentials(&self, url: &Url) -> bool {
+        self.credentials_for(url).is_some()
     }
-    pub fn fetch_github_script(&self, url: &Url) -> Result<Vec<u8>, FetchError> {
-        self.fetch_with_accept(
-            url,
-            Some("application/vnd.github.raw+json"),
-            MAX_BYTES,
-            None,
-        )
+    fn credentials_for(&self, url: &Url) -> Option<&Credentials> {
+        self.credentials
+            .iter()
+            .filter(|c| same_origin(&c.scope, url) && url.path().starts_with(c.scope.path()))
+            .max_by_key(|c| c.scope.path().len())
+    }
+    pub fn list(&self, url: &Url) -> Result<Vec<Entry>, FetchError> {
+        if url.scheme() == "file" {
+            return Ok(local_listing(url)?);
+        }
+        let data = self.fetch(url, None, MAX_BYTES, TIMEOUT)?;
+        Ok(if is_github_api(url) {
+            parse_github_listing(url, &data)?
+        } else {
+            parse_listing(url, &String::from_utf8_lossy(&data))
+        })
+    }
+    pub fn read(&self, url: &Url) -> Result<Code, FetchError> {
+        let (bytes, size) = if url.scheme() == "file" {
+            read_local(url, MAX_BYTES)?
+        } else {
+            let bytes = self.fetch(url, raw_accept(url), MAX_BYTES, TIMEOUT)?;
+            let size = bytes.len() as u64;
+            (bytes, size)
+        };
+        Ok(Code::new(bytes, size))
     }
     pub fn fetch_description(&self, url: &Url) -> Result<Vec<u8>, FetchError> {
-        const LIMIT: u64 = 32 * 1024;
         if url.scheme() == "file" {
-            let path = url
-                .to_file_path()
-                .map_err(|_| FetchError::Message("Chemin invalide.".into()))?;
-            let metadata =
-                std::fs::symlink_metadata(&path).map_err(|e| FetchError::Message(e.to_string()))?;
-            if !metadata.file_type().is_file() || metadata.len() > LIMIT {
-                return Err(FetchError::Message(
-                    "Description indisponible ou trop volumineuse (32 Kio maximum).".into(),
-                ));
+            let (bytes, size) = read_local(url, DESCRIPTION_BYTES)?;
+            if size > DESCRIPTION_BYTES {
+                return Err((t().too_large)(DESCRIPTION_BYTES).into());
             }
-            let file = std::fs::File::open(path).map_err(|e| FetchError::Message(e.to_string()))?;
-            let mut bytes = Vec::new();
-            file.take(LIMIT + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| FetchError::Message(e.to_string()))?;
-            if bytes.len() as u64 > LIMIT {
-                return Err(FetchError::Message(
-                    "Description trop volumineuse (32 Kio maximum).".into(),
-                ));
-            }
-            Ok(bytes)
-        } else {
-            let accept = is_github_api(url).then_some("application/vnd.github.raw+json");
-            self.fetch_with_accept(url, accept, LIMIT, Some(Duration::from_secs(5)))
+            return Ok(bytes);
         }
+        self.fetch(
+            url,
+            raw_accept(url),
+            DESCRIPTION_BYTES,
+            Duration::from_secs(5),
+        )
     }
-    fn fetch_with_accept(
+    fn fetch(
         &self,
         url: &Url,
         accept: Option<&str>,
         limit: u64,
-        timeout: Option<Duration>,
+        timeout: Duration,
     ) -> Result<Vec<u8>, FetchError> {
-        let auth = self
-            .credentials
-            .iter()
-            .filter(|c| same_origin(&c.scope, url) && url.path().starts_with(c.scope.path()))
-            .max_by_key(|c| c.scope.path().len());
-        if auth.is_some()
-            && url.scheme() != "https"
-            && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
-        {
-            return Err(FetchError::Message(
-                "L’authentification Basic exige HTTPS.".into(),
-            ));
+        let credentials = self.credentials_for(url);
+        if credentials.is_some() && !protects_credentials(url) {
+            return Err(t().credentials_need_https.problem().into());
         }
-        let mut request = self.client.get(github_request_url(url));
-        if let Some(timeout) = timeout {
-            request = request.timeout(timeout);
-        }
+        let mut request = self.client.get(github_request_url(url)).timeout(timeout);
         if let Some(accept) = accept {
             request = request.header("Accept", accept);
         }
-        if let Some(c) = auth {
+        if let Some(c) = credentials {
             request = request.basic_auth(&c.username, Some(&c.password));
         }
-        let response = request.send().map_err(|e| {
-            FetchError::Message(format!("Connexion impossible : {}", e.without_url()))
-        })?;
+        let response = request
+            .send()
+            .map_err(|e| connection_problem(&e, url, timeout))?;
         if response.status() == StatusCode::UNAUTHORIZED {
-            return Err(FetchError::Unauthorized);
+            // Do not ask for a password that could not be sent.
+            return Err(if protects_credentials(url) {
+                FetchError::Unauthorized
+            } else {
+                t().credentials_need_https.problem().into()
+            });
         }
         if !response.status().is_success() {
-            return Err(FetchError::Message(format!(
-                "Le serveur a répondu : {}",
-                response.status()
-            )));
+            return Err(status_problem(&response, url).into());
         }
         if response.content_length().is_some_and(|n| n > limit) {
-            return Err(FetchError::Message(format!(
-                "Fichier trop volumineux ({} Kio maximum).",
-                limit / 1024
-            )));
+            return Err((t().too_large)(limit).into());
         }
         let mut data = Vec::new();
         response
             .take(limit + 1)
             .read_to_end(&mut data)
-            .map_err(|e| FetchError::Message(format!("Lecture impossible : {e}")))?;
+            .map_err(|e| (t().interrupted)(host(url), &e.to_string()))?;
         if data.len() as u64 > limit {
-            return Err(FetchError::Message(format!(
-                "Fichier trop volumineux ({} Kio maximum).",
-                limit / 1024
-            )));
+            return Err((t().too_large)(limit).into());
         }
         Ok(data)
     }
+}
+
+fn protects_credentials(url: &Url) -> bool {
+    url.scheme() == "https" || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+}
+
+fn raw_accept(url: &Url) -> Option<&'static str> {
+    is_github_api(url).then_some("application/vnd.github.raw+json")
+}
+
+fn host(url: &Url) -> &str {
+    if is_github_api(url) {
+        "github.com"
+    } else {
+        url.host_str().unwrap_or_default()
+    }
+}
+
+fn connection_problem(error: &reqwest::Error, url: &Url, timeout: Duration) -> Problem {
+    let t = t();
+    let host = host(url);
+    if error.is_timeout() {
+        return (t.no_answer)(host, timeout.as_secs());
+    }
+    let mut detail = String::new();
+    let mut refused = false;
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        refused |= cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == ErrorKind::ConnectionRefused);
+        detail = format!("{detail} {cause}");
+        source = cause.source();
+    }
+    if detail.contains("dns error") {
+        (t.unknown_host)(host)
+    } else if refused {
+        (t.connection_refused)(host)
+    } else if detail.contains("certificate") {
+        (t.untrusted_certificate)(host)
+    } else {
+        (t.unreachable)(host)
+    }
+}
+
+fn status_problem(response: &Response, url: &Url) -> Problem {
+    let t = t();
+    let status = response.status();
+    let header = |name| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+    };
+    if is_github_api(url) {
+        if matches!(status.as_u16(), 403 | 429) && header("x-ratelimit-remaining") == Some("0") {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            let reset: Option<u64> = header("x-ratelimit-reset").and_then(|v| v.parse().ok());
+            return (t.github_rate_limit)(
+                reset.map(|reset| reset.saturating_sub(now).div_ceil(60).max(1)),
+            );
+        }
+        if status == StatusCode::NOT_FOUND {
+            return t.github_not_found.problem();
+        }
+        if status.is_redirection() {
+            return t.github_moved.problem();
+        }
+    } else if let Some(target) = header("location").filter(|_| status.is_redirection()) {
+        return (t.redirected)(host(url), target);
+    }
+    (t.http_status)(status.as_u16(), host(url))
 }
 
 #[cfg(test)]
@@ -484,6 +586,18 @@ mod tests {
         assert!(normalize_url("https://example.com/?sort=1").is_err());
     }
     #[test]
+    fn a_password_is_only_asked_where_it_can_be_sent() {
+        for (address, expected) in [
+            ("https://exemple.invalid/", true),
+            ("http://exemple.invalid/", false),
+            ("http://127.0.0.1:8080/", true),
+            ("http://127.0.0.1.exemple.invalid/", false),
+        ] {
+            let url = Url::parse(address).unwrap();
+            assert_eq!(protects_credentials(&url), expected, "{address}");
+        }
+    }
+    #[test]
     fn basic_credentials_stay_in_the_protected_subtree() {
         use std::{
             io::{BufRead, BufReader, Write},
@@ -522,13 +636,10 @@ mod tests {
         let root = Url::parse(&format!("http://{address}/")).unwrap();
         let private = root.join("private/").unwrap();
         let mut repo = Repository::new().unwrap();
-        assert!(matches!(
-            repo.fetch(&private),
-            Err(FetchError::Unauthorized)
-        ));
+        assert!(matches!(repo.read(&private), Err(FetchError::Unauthorized)));
         repo.authenticate(private.clone(), "user".into(), "secret".into());
-        assert!(repo.fetch(&private.join("script.sh").unwrap()).is_ok());
-        assert!(repo.fetch(&root.join("public/").unwrap()).is_ok());
+        assert!(repo.read(&private.join("script.sh").unwrap()).is_ok());
+        assert!(repo.list(&root.join("public/").unwrap()).is_ok());
         let received = server.join().unwrap();
         assert!(!received[0].to_ascii_lowercase().contains("authorization:"));
         assert!(received[1]
@@ -542,6 +653,6 @@ mod tests {
         let url = Url::parse("http://example.com/private/").unwrap();
         let mut repo = Repository::new().unwrap();
         repo.authenticate(url.clone(), "user".into(), "secret".into());
-        assert!(matches!(repo.fetch(&url), Err(FetchError::Message(_))));
+        assert!(matches!(repo.list(&url), Err(FetchError::Failed(_))));
     }
 }
