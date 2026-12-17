@@ -1,34 +1,99 @@
 # Utiliser MyEasyToolkit
 
-Navigateur de scripts dans le terminal, utilisable au clavier et à la souris lorsque le terminal le permet. Au démarrage, le dossier courant est affiché. Choisissez une source en haut de l’écran :
-
-- **Local** : parcourez les fichiers de votre machine, à partir du dossier dans lequel vous avez lancé l’outil.
-- **HTTP** : saisissez l’adresse de votre index HTTP(S) de type Apache. L’adresse préremplie peut être modifiée pour utiliser `http://` si nécessaire.
-- **GitHub** : saisissez l’adresse d’un dépôt public, par exemple `https://github.com/community-scripts/ProxmoxVE`. La navigation utilise la branche par défaut. Les dépôts privés et les liens vers une branche ou un sous-dossier ne sont pas encore pris en charge ; GitHub limite également les requêtes non authentifiées et les listes de dossiers à 1 000 éléments.
+MyEasyToolkit parcourt des dossiers de scripts dans le terminal, montre leur code et les lance après confirmation. Tout est accessible au clavier, et à la souris lorsque le terminal la prend en charge.
 
 ```bash
 myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 ```
 
-Au démarrage, la sélection est placée sur les sources : utilisez les flèches gauche et droite puis Entrée pour choisir, ou la flèche bas pour rejoindre les fichiers. Depuis le premier fichier, la flèche haut revient aux sources ; Tab permet également de passer d’une zone à l’autre. Vous pouvez aussi cliquer sur une source ou utiliser les touches `1`, `2` et `3`. Cliquez sur un élément ou naviguez avec les flèches et Entrée ; Retour arrière remonte, `r` actualise et `q` quitte. Dans les champs de saisie, les flèches déplacent le curseur, Début/Fin rejoignent les extrémités et le collage du terminal est pris en charge. Une erreur de connexion laisse l’adresse modifiable.
+Sans adresse, l’outil s’ouvre sur le dossier courant. `myeasytoolkit --help` résume les options et les raccourcis ; `?` affiche la même aide dans l’outil.
 
-Pour parcourir les zones sans souris, utilisez `Tab` pour passer des sources à l’adresse distante, au filtre, aux fichiers, puis aux commandes. Dans la zone des commandes, utilisez les flèches gauche/droite pour choisir une action et Entrée pour l’activer. `Maj` + `Tab` revient en arrière. Dans les confirmations, les flèches gauche/droite ou `Tab` choisissent un bouton et Entrée confirme ; `Échap` annule. Pour une liste de scripts, les flèches haut/bas parcourent la liste et la case « Arrêter si erreur » est accessible parmi les choix. Dans les champs d’adresse et de connexion, `Tab` rejoint les boutons sans empêcher les flèches de déplacer le curseur dans le texte. Dans un dépôt distant, `o` permet de modifier l’adresse actuelle.
+## Choisir une source
 
-Des symboles distinguent les dossiers, scripts et autres fichiers. Leur apparence dépend de la police et du terminal ; s’ils ne s’affichent pas correctement, appuyez sur `i` pour revenir aux repères `[D]`, `[S]` et `[F]`. La variable `MYEASYTOOLKIT_ASCII=1` démarre directement avec ces repères. L’interface utilise les couleurs par défaut du terminal et une inversion vidéo pour la sélection, afin de fonctionner avec les thèmes clairs comme sombres.
+Les trois sources sont en haut de l’écran. Cliquez dessus ou utilisez `1`, `2` et `3` :
 
-Par défaut, seuls les dossiers et les scripts dont l’interpréteur est détecté sont affichés : Bash pour `.sh`, PowerShell pour `.ps1`. Le filtre vérifie la présence de l’interpréteur, pas la compatibilité réelle des commandes du script avec votre système. Cliquez sur « Tous » ou appuyez sur `t` pour afficher les autres fichiers ; `.htaccess` et `.htpasswd` restent masqués. Seuls les scripts `.sh` et `.ps1` peuvent être lancés.
+- **Local** : le dossier dans lequel vous avez lancé l’outil. Vous pouvez remonter jusqu’à la racine du disque.
+- **HTTP** : un index de fichiers HTTP(S) de type Apache. L’adresse préremplie peut être modifiée pour utiliser `http://` si nécessaire.
+- **GitHub** : un dépôt public, par exemple `https://github.com/community-scripts/ProxmoxVE`, sur sa branche par défaut. Les dépôts privés et les liens vers une branche ou un sous-dossier ne sont pas pris en charge. GitHub limite les demandes sans compte à 60 par heure et les listes à 1 000 éléments.
 
-Un fichier texte UTF-8 peut décrire un script : placez `sauvegarde.txt` à côté de `sauvegarde.sh` (ou `sauvegarde.ps1`). La première ligne non vide sert de résumé dans la liste lorsque la place le permet ; le panneau Description affiche le texte complet. Sélectionnez une ligne au clavier ou cliquez dessus, puis faites défiler le panneau avec la molette, les boutons fléchés ou `Page précédente` / `Page suivante`. Le fichier texte doit apparaître dans le même dossier de l’index HTTP ou du dépôt GitHub. Sa lecture se fait en arrière-plan et sa taille est limitée à 32 Kio ; le texte est affiché, jamais exécuté. Son contenu vient du dépôt et peut être trompeur : vérifiez le script avant de le lancer.
+`o` modifie l’adresse d’un dépôt distant. Une erreur laisse l’adresse modifiable et indique sa cause.
 
-Pour lancer plusieurs scripts, cliquez sur leur case ou utilisez Espace. Le numéro indique leur ordre d’exécution ; désélectionner puis sélectionner à nouveau un script le place à la fin. La sélection est conservée en changeant de dossier ou de source. Cliquez sur « Lancer » ou appuyez sur `x` pour vérifier la liste et confirmer son exécution ; les flèches ou la molette permettent de parcourir une longue liste. « Vider » ou `c` efface la sélection.
+Les chargements n’immobilisent pas l’interface : une animation et la durée écoulée les signalent, `Échap` les annule. Un dossier distant déjà ouvert revient sans nouvelle demande ; `r` l’actualise.
 
-L’option « Arrêter si erreur » est activée par défaut ; cliquez dessus ou utilisez `e` pour la modifier. Un code de sortie non nul, un échec de démarrage ou de téléchargement interrompt alors la série. Si l’option est désactivée, les scripts suivants sont lancés malgré l’erreur. Le résultat indique le nombre d’échecs ; la sélection reste disponible après l’exécution. L’annulation d’une demande d’authentification interrompt la série.
+## Trouver un script
 
-Les scripts `.sh` et `.ps1` ne sont exécutés qu’après confirmation, avec les droits de l’utilisateur courant. Les scripts locaux sont exécutés depuis leur emplacement d’origine ; les scripts distants sont téléchargés individuellement. Un script distant qui dépend d’autres fichiers du dépôt doit les récupérer lui-même. Les scripts `.sh` nécessitent Bash et les scripts `.ps1` nécessitent PowerShell.
+| Touche | Action |
+| --- | --- |
+| `↑` `↓` | Parcourir la liste ; elle s’arrête à ses extrémités |
+| `Pg↑` `Pg↓` | Avancer d’une page |
+| `Début` `Fin` | Aller au début ou à la fin |
+| `Entrée` ou `→` | Ouvrir le dossier, ou lire le script |
+| `←` ou `Retour arrière` | Remonter au dossier parent |
+| `/` | Chercher dans le dossier |
+| `t` | Tout voir, ou seulement les scripts compatibles |
+| `r` | Actualiser |
+| `Tab` et `Maj+Tab` | Passer d’une zone à l’autre ; les flèches choisissent ensuite un élément de la zone |
+| `Échap` | Annuler, effacer la recherche ou revenir en arrière |
+| `q` | Quitter ; une confirmation est demandée si des scripts sont cochés |
+| `Ctrl+C` | Quitter sans confirmation ; pendant une exécution, interrompre le script |
 
-La sortie du script s’affiche dans une console intégrée, qui accepte aussi les réponses au clavier. À la fin, consultez la sortie puis appuyez sur Entrée ou cliquez pour revenir ; utilisez la molette ou Page précédente / Page suivante pour parcourir l’historique. Pendant l’exécution, Maj + Page précédente / Page suivante permet de le parcourir sans transmettre ces touches au script. L’historique est limité à 10 000 lignes et reste uniquement en mémoire jusqu’au retour. Pour une série, la console reste affichée à la fin du dernier script et si une erreur interrompt la série ; lorsque l’arrêt sur erreur est désactivé, la sortie d’un script précédent est remplacée par celle du suivant.
+La recherche filtre la liste pendant la saisie, sur le nom des éléments du dossier ouvert. Plusieurs mots affinent le résultat, dans n’importe quel ordre. `Entrée` ouvre l’élément surligné, `Tab` rejoint la liste en gardant le filtre, `Échap` efface la recherche sans perdre l’élément trouvé.
+
+À la souris, un clic surligne une ligne et un second clic l’ouvre. La case, la ligne « .. », chaque partie du chemin, la barre de défilement et toutes les commandes affichées sont cliquables.
+
+Par défaut, seuls les dossiers et les scripts dont l’interpréteur est présent sont affichés : Bash pour `.sh`, PowerShell pour `.ps1`. Les éléments masqués sont comptés en bas à droite, avec la raison. Ce filtre vérifie la présence de l’interpréteur, pas la compatibilité des commandes du script avec votre système. `.htaccess` et `.htpasswd` restent toujours masqués.
+
+## Lire, puis exécuter
+
+`Entrée` ouvre un script sur son code : numéros de ligne, taille, interpréteur et adresse d’origine. Les lignes longues continuent à la ligne suivante pour que rien ne sorte de l’écran, et les caractères invisibles qui pourraient tromper la lecture sont signalés. À partir de 100 colonnes, l’aperçu s’affiche aussi à côté de la liste ; le code d’un script distant n’est téléchargé que lorsque vous l’ouvrez.
+
+`x` exécute le script affiché. `Entrée` revient en arrière : appuyer plusieurs fois dessus ne lance jamais rien. Le script s’exécute avec les droits de votre compte ; relisez-le et vérifiez sa provenance. Si un script local change après sa lecture, l’outil vous le fait relire.
+
+Les scripts locaux s’exécutent depuis leur emplacement d’origine. Les scripts distants sont téléchargés un par un dans un dossier temporaire privé : un script qui dépend d’autres fichiers du dépôt doit les récupérer lui-même. Les autres types de fichiers peuvent être lus, pas exécutés.
+
+### Décrire un script
+
+Placez un fichier texte UTF-8 `sauvegarde.txt` à côté de `sauvegarde.sh` ou de `sauvegarde.ps1`. Sa première ligne non vide sert de résumé dans la liste ; le texte complet s’affiche au-dessus du code. Sa taille est limitée à 32 Kio. Il est affiché, jamais exécuté, et peut être trompeur : seul le code fait foi.
+
+## Lancer plusieurs scripts
+
+| Touche | Action |
+| --- | --- |
+| `Espace` | Cocher ou décocher ; le numéro donne l’ordre d’exécution |
+| `x` | Vérifier la série, puis la lancer |
+| `c` | Tout décocher ; la même touche rétablit la sélection |
+| `e` | Dans la vérification : arrêter ou non à la première erreur |
+
+La sélection est conservée d’un dossier et d’une source à l’autre. La vérification liste les scripts dans l’ordre ; `Entrée` y affiche leur code.
+
+L’arrêt à la première erreur est actif par défaut : un code de sortie non nul, un échec de démarrage ou de téléchargement interrompt la série. L’annulation d’une demande d’authentification l’interrompt toujours. Le bilan indique pour chaque script son résultat et sa durée ; `Entrée` affiche la sortie, `s` l’enregistre.
+
+## Pendant l’exécution
+
+La console intégrée affiche la sortie, accepte les saisies et transmet les touches au script, y compris `Ctrl+C`. Elle indique le script, sa position dans la série et la durée écoulée. La molette ou `Maj` + `Pg↑` / `Pg↓` parcourt l’historique sans l’envoyer au script.
+
+Un script lancé seul laisse sa sortie à l’écran :
+
+- `Entrée` revient à la liste ;
+- `r` relit le script, pour le relancer ;
+- `s` enregistre la sortie dans un fichier `.log` du dossier de lancement, lisible par votre seul compte et sans écraser de fichier existant ;
+- `↑` `↓` `Pg↑` `Pg↓` `Début` `Fin` parcourent l’historique.
+
+L’historique est limité à 10 000 lignes et reste en mémoire, sauf si vous l’enregistrez.
 
 Sur Windows, les scripts `.ps1` confirmés sont lancés avec une politique d’exécution `Bypass` limitée au processus PowerShell du script. L’outil ne modifie pas la politique enregistrée pour l’utilisateur ou la machine ; une stratégie de groupe peut toutefois imposer une politique prioritaire.
 
-Pour les dépôts HTTP protégés, les identifiants Basic sont demandés lors d’une réponse 401, restent en mémoire pendant la session et ne sont envoyés qu’en HTTPS (sauf sur localhost pour les tests).
+## Dépôts HTTP protégés
+
+Les identifiants Basic sont demandés lors d’une réponse 401. Ils restent en mémoire pendant la session et ne sont envoyés qu’en HTTPS, sauf sur localhost pour les tests. Un serveur qui les demande sans HTTPS est refusé avant toute saisie.
+
+## Affichage
+
+L’interface utilise les 16 couleurs nommées du terminal : elle suit son thème, clair ou sombre. Elle reste utilisable en 80 × 24, et les commandes essentielles restent accessibles dans des fenêtres plus petites.
+
+| Réglage | Effet |
+| --- | --- |
+| `NO_COLOR=1` | Aucune couleur ; le gras, le souligné et l’inversion suffisent à se repérer |
+| `MYEASYTOOLKIT_ASCII=1` ou `TERM=dumb` | Symboles et cadres ASCII, sans couleur |
+| `i` | Changer de symboles : simples, emoji ou ASCII |
