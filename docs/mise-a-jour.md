@@ -1,5 +1,7 @@
 # Mettre à jour MyEasyToolkit
 
+[English version](mise-a-jour.en.md)
+
 | Installation | Commande |
 | --- | --- |
 | Debian et Ubuntu, par APT | `sudo apt update && sudo apt install --only-upgrade myeasytoolkit` |

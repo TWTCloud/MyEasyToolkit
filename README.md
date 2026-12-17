@@ -28,7 +28,7 @@ Use the arrow keys to navigate, `/` to search, Space to select several scripts, 
 | Debian and Ubuntu, through APT | `sudo apt update && sudo apt install --only-upgrade myeasytoolkit` |
 | macOS, Windows, and Linux without APT | `myeasytoolkit update` |
 
-`myeasytoolkit update` verifies the publisher's signature with a key built into the program before replacing it, and keeps the previous version. `myeasytoolkit update --check` only reports whether a newer version exists (exit code 100). Versions up to 0.1.8 do not have this command: run the installation command again once. See the [update guide in French](docs/mise-a-jour.md) for exit codes and rollback.
+`myeasytoolkit update` verifies the publisher's signature with a key built into the program before replacing it, and keeps the previous version. `myeasytoolkit update --check` only reports whether a newer version exists (exit code 100). Versions up to 0.1.8 do not have this command: run the installation command again once. See the [update guide](docs/mise-a-jour.en.md) for exit codes and rollback.
 
 ## Platforms and limits
 
@@ -39,7 +39,7 @@ Use the arrow keys to navigate, `/` to search, Space to select several scripts, 
 
 Bash is required for `.sh` scripts and PowerShell for `.ps1` scripts. GitHub browsing uses the default branch of a public repository. GitHub rate limits apply. Remote scripts run with your account's permissions after confirmation. Only run code you have reviewed and trust. Use HTTPS for protected HTTP indexes.
 
-See the [detailed usage guide in French](docs/usage.fr.md) for search, keyboard shortcuts, and batch execution.
+See the [detailed usage guide](docs/usage.en.md) for search, keyboard shortcuts, and batch execution.
 
 ## Support and development
 

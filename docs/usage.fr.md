@@ -1,5 +1,7 @@
 # Utiliser MyEasyToolkit
 
+[English version](usage.en.md)
+
 MyEasyToolkit parcourt des dossiers de scripts dans le terminal, montre leur code et les lance après confirmation. Tout est accessible au clavier, et à la souris lorsque le terminal la prend en charge.
 
 ```bash
@@ -32,7 +34,7 @@ Les chargements n’immobilisent pas l’interface : une animation et la durée 
 | `Début` `Fin` | Aller au début ou à la fin |
 | `Entrée` ou `→` | Ouvrir le dossier, ou lire le script |
 | `←` ou `Retour arrière` | Remonter au dossier parent |
-| `/` | Chercher dans le dossier |
+| `/` | Chercher dans le dossier, puis plus loin |
 | `t` | Tout voir, ou seulement les scripts compatibles |
 | `r` | Actualiser |
 | `Tab` et `Maj+Tab` | Passer d’une zone à l’autre ; les flèches choisissent ensuite un élément de la zone |

@@ -6,6 +6,7 @@ $previousPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $previousProcessPath = $env:Path
 $previousArchitecture = $env:PROCESSOR_ARCHITECTURE
 $previousNativeArchitecture = $env:PROCESSOR_ARCHITEW6432
+$previousCulture = [Globalization.CultureInfo]::CurrentUICulture
 try {
     $env:LOCALAPPDATA = Join-Path $workDir 'appdata'
     $env:MET_TEST_FIXTURE = Join-Path $workDir 'fixture'
@@ -44,13 +45,23 @@ try {
     try { Get-Content -Raw $installer | Invoke-Expression } catch { $rejected = $true }
     if (!$rejected) { throw 'An invalid checksum was accepted.' }
     $env:PROCESSOR_ARCHITECTURE = 'x86'
-    $rejected = $false
-    try { Get-Content -Raw $installer | Invoke-Expression } catch {
-        if ($_.Exception.Message -notmatch 'Architecture non prise en charge') { throw }
-        $rejected = $true
+    # Invoke-Expression shares this scope: no name here may be one of the installer's.
+    $refusals = @{
+        'fr-CA' = 'Architecture non prise en charge'
+        'en-US' = 'Unsupported architecture'
+        'de-DE' = 'Unsupported architecture'
     }
-    if (!$rejected) { throw 'An unsupported architecture was accepted.' }
+    foreach ($culture in @($refusals.Keys)) {
+        [Globalization.CultureInfo]::CurrentUICulture = $culture
+        $rejected = $false
+        try { Get-Content -Raw $installer | Invoke-Expression } catch {
+            if ($_.Exception.Message -notmatch $refusals[$culture]) { throw }
+            $rejected = $true
+        }
+        if (!$rejected) { throw 'An unsupported architecture was accepted.' }
+    }
 } finally {
+    [Globalization.CultureInfo]::CurrentUICulture = $previousCulture
     [Environment]::SetEnvironmentVariable('Path', $previousPath, 'User')
     $env:Path = $previousProcessPath
     $env:LOCALAPPDATA = $previousAppData

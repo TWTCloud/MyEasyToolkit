@@ -259,9 +259,20 @@ maint.mounts = lambda: mounts() | {maint.KEY}
 try:
     maint.residual_plan('https://packages.myeasytoolkit.com/apt', {})
 except RuntimeError as error:
-    assert 'Point de montage' in str(error), error
+    assert str(error) == f'Mount point to check. {maint.KEY}', error
 else:
     raise AssertionError('Un fichier monté doit être préservé.')
+
+# The terminal chooses the language, as for any command.
+for variables, french in (
+    ({'LANG': 'fr_FR.UTF-8'}, True),
+    ({'LANG': 'fr'}, True),
+    ({'LC_ALL': '', 'LC_MESSAGES': 'fr_CA', 'LANG': 'en_US.UTF-8'}, True),
+    ({'LC_ALL': 'C', 'LANG': 'fr_FR.UTF-8'}, False),
+    ({'LANG': 'frr_DE'}, False),
+    ({}, False),
+):
+    assert maint.speaks_french(variables) is french, variables
 PY
 bash "$install_script"
 
@@ -269,7 +280,10 @@ bash "$install_script"
 uninstall() {
   printf '%s\n%s\n' "$1" "$2" | script -qefc "cat '$uninstall_script' | bash" /dev/null
 }
-uninstall OUI NON
+uninstall YES NO | grep -F 'Purge canceled.'
+LANG=fr_FR.UTF-8 uninstall OUI NON | grep -F 'Purge annulée.'
+# The word of one language does not confirm in the other.
+uninstall OUI PURGER | grep -F 'Purge canceled.'
 test -s "$source"
 test -s "$key"
 test -x /usr/bin/myeasytoolkit
@@ -279,11 +293,11 @@ test -s "$source"
 # Stop dpkg after the first confirmation pair, then resume the journal.
 printf '#!/bin/sh\nexit 5\n' > "/var/lib/dpkg/info/$name.postrm"
 chmod 755 "/var/lib/dpkg/info/$name.postrm"
-expect_failure uninstall OUI PURGER
+expect_failure uninstall YES PURGE
 test -s /var/lib/myeasytoolkit-apt-removal.json
 expect_failure bash "$install_script"
 rm "/var/lib/dpkg/info/$name.postrm"
-uninstall OUI PURGER
+LANG=fr_FR.UTF-8 uninstall OUI PURGER | grep -F 'Reprise d’une purge MyEasyToolkit interrompue.'
 test ! -e /var/lib/myeasytoolkit-apt-removal.json
 test ! -e "$source"
 test ! -e "$key"
@@ -298,7 +312,7 @@ install -D "$payload/usr/bin/$name" "/usr/bin/$name"
 install -D -m 644 "$payload/usr/share/doc/$name/README.md" "/usr/share/doc/$name/README.md"
 cp "$package" "$archive"
 touch /var/cache/apt/archives/myeasytoolkit-unrelated_1_arm64.deb
-uninstall OUI PURGER
+uninstall YES PURGE
 for file in "$source" "$key" "/usr/bin/$name" "/usr/share/doc/$name/README.md" "$archive"; do
   test ! -e "$file"
 done
