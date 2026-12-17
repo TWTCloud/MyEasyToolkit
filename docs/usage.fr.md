@@ -11,6 +11,8 @@ myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 ```
 
+`myeasytoolkit update` met l’outil à jour hors APT ; voir le [guide de mise à jour](mise-a-jour.md). Pour ouvrir un hôte HTTP nommé `update`, indiquez son adresse complète : `https://update/`.
+
 Au démarrage, la sélection est placée sur les sources : utilisez les flèches gauche et droite puis Entrée pour choisir, ou la flèche bas pour rejoindre les fichiers. Depuis le premier fichier, la flèche haut revient aux sources ; Tab permet également de passer d’une zone à l’autre. Vous pouvez aussi cliquer sur une source ou utiliser les touches `1`, `2` et `3`. Cliquez sur un élément ou naviguez avec les flèches et Entrée ; Retour arrière remonte, `r` actualise et `q` quitte. Dans les champs de saisie, les flèches déplacent le curseur, Début/Fin rejoignent les extrémités et le collage du terminal est pris en charge. Une erreur de connexion laisse l’adresse modifiable.
 
 Pour parcourir les zones sans souris, utilisez `Tab` pour passer des sources à l’adresse distante, au filtre, aux fichiers, puis aux commandes. Dans la zone des commandes, utilisez les flèches gauche/droite pour choisir une action et Entrée pour l’activer. `Maj` + `Tab` revient en arrière. Dans les confirmations, les flèches gauche/droite ou `Tab` choisissent un bouton et Entrée confirme ; `Échap` annule. Pour une liste de scripts, les flèches haut/bas parcourent la liste et la case « Arrêter si erreur » est accessible parmi les choix. Dans les champs d’adresse et de connexion, `Tab` rejoint les boutons sans empêcher les flèches de déplacer le curseur dans le texte. Dans un dépôt distant, `o` permet de modifier l’adresse actuelle.

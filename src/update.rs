@@ -7,8 +7,8 @@ use semver::Version;
 use sha2::{Digest, Sha256};
 use std::{
     env::{self, consts},
-    fs, io,
-    io::{Read, Write},
+    fs,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -416,9 +416,10 @@ mod tests {
 
     #[test]
     fn embedded_keys_are_readable() {
-        for line in TRUSTED_KEYS.lines().filter(|line| !line.starts_with('#')) {
-            PublicKey::from_base64(line).expect(line);
-        }
+        let contains_a_key = TRUSTED_KEYS
+            .lines()
+            .any(|line| !line.trim().is_empty() && !line.starts_with('#'));
+        assert_eq!(trusted_keys(TRUSTED_KEYS).is_ok(), contains_a_key);
     }
 
     #[test]

@@ -21,6 +21,15 @@ Naviguez avec les flèches et Entrée, sélectionnez plusieurs scripts avec Espa
 
 ![MyEasyToolkit 0.1.7 parcourt un dossier d’exemple dans le terminal](docs/images/myeasytoolkit-terminal.png)
 
+## Mettre à jour
+
+| Installation | Commande |
+| --- | --- |
+| Debian et Ubuntu, par APT | `sudo apt update && sudo apt install --only-upgrade myeasytoolkit` |
+| macOS, Windows et Linux hors APT | `myeasytoolkit update` |
+
+Avant de remplacer le programme, `myeasytoolkit update` vérifie la signature de l’éditeur avec une clé intégrée, puis conserve la version précédente. `myeasytoolkit update --check` indique seulement si une version plus récente existe (code de sortie 100). Les versions jusqu’à la 0.1.8 n’ont pas cette commande : relancez une fois la commande d’installation. Le [guide de mise à jour](docs/mise-a-jour.md) détaille les codes de sortie et le retour à la version précédente.
+
 ## Plateformes et limites
 
 | Plateforme | Installation |
