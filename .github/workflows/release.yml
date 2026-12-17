@@ -40,15 +40,14 @@ jobs:
           tag="build-$revision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/myeasytoolkit-source.tar.gz"
           printf 'revision=%s\nrelease_tag=%s\nsource_url=%s\n' "$revision" "$tag" "$source_url" >> "$GITHUB_OUTPUT"
-      - name: Require the update signing key
-        env:
-          SECRETS_PRESENT: ${{ secrets.UPDATE_SIGNING_KEY != '' && secrets.UPDATE_SIGNING_PASSWORD != '' }}
+      - name: Require a newer version and an embedded update key
         shell: bash
         run: |
           set -euo pipefail
+          package_id="$(cargo pkgid --locked)"
+          bash packaging/validate-release-version.sh "${package_id##*[#@]}"
           # Sans clé, les binaires de cette version ne pourraient jamais se mettre à jour.
-          [[ "$SECRETS_PRESENT" == true ]] || { echo 'Secrets UPDATE_SIGNING_* absents : voir docs/cle-signature-mises-a-jour.md.' >&2; exit 1; }
-          grep -q '^RW' packaging/update-signing-keys.pub || { echo 'Aucune clé publique de mise à jour intégrée.' >&2; exit 1; }
+          grep -q '^RW' packaging/update-signing-keys.pub || { echo 'Aucune clé publique de mise à jour intégrée : voir docs/cle-signature-mises-a-jour.md.' >&2; exit 1; }
       - name: Verify access to the site deployment workflow
         env:
           GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
