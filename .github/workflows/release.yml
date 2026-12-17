@@ -128,15 +128,20 @@ jobs:
           merge-multiple: true
       - name: Install minisign
         run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Read the version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_id="$(cargo pkgid --locked)"
+          printf 'version=%s\n' "${package_id##*[#@]}" >> "$GITHUB_OUTPUT"
       - name: Sign update manifest and archives
         shell: bash
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           UPDATE_SIGNING_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
-        run: |
-          set -euo pipefail
-          package_id="$(cargo pkgid --locked)"
-          bash packaging/sign-updates.sh release-artifacts "${package_id##*[#@]}"
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash packaging/sign-updates.sh release-artifacts "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: release-updates
