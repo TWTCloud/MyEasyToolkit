@@ -586,6 +586,18 @@ mod tests {
         assert!(normalize_url("https://example.com/?sort=1").is_err());
     }
     #[test]
+    fn a_password_is_only_asked_where_it_can_be_sent() {
+        for (address, expected) in [
+            ("https://exemple.invalid/", true),
+            ("http://exemple.invalid/", false),
+            ("http://127.0.0.1:8080/", true),
+            ("http://127.0.0.1.exemple.invalid/", false),
+        ] {
+            let url = Url::parse(address).unwrap();
+            assert_eq!(protects_credentials(&url), expected, "{address}");
+        }
+    }
+    #[test]
     fn basic_credentials_stay_in_the_protected_subtree() {
         use std::{
             io::{BufRead, BufReader, Write},
