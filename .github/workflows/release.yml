@@ -22,7 +22,7 @@ jobs:
       release_tag: ${{ steps.revision.outputs.release_tag }}
       source_url: ${{ steps.revision.outputs.source_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Require successful CI for the current main commit
@@ -76,7 +76,7 @@ jobs:
           - { os: windows-11-arm, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.revision }}
       - uses: dtolnay/rust-toolchain@stable
@@ -110,7 +110,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/myeasytoolkit.exe" "dist/myeasytoolkit-windows-${{ matrix.arch }}.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/*
@@ -121,10 +121,10 @@ jobs:
     runs-on: ubuntu-24.04
     environment: prod
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.revision }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: release-artifacts
@@ -145,7 +145,7 @@ jobs:
           UPDATE_SIGNING_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
           VERSION: ${{ steps.version.outputs.version }}
         run: bash packaging/sign-updates.sh release-artifacts "$VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-updates
           path: |
@@ -159,7 +159,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.validate.outputs.revision }}
       - name: Recheck the release still targets main
@@ -174,7 +174,7 @@ jobs:
           SUCCESSFUL_CI_COUNT=1
           export MAIN_REVISION SUCCESSFUL_CI_COUNT
           bash packaging/validate-release-revision.sh >/dev/null
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: release-artifacts

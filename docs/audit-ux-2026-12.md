@@ -90,7 +90,7 @@ La souris fonctionne, mais chaque zone cliquable est codée en coordonnées fixe
 **Constat**
 - Debian et Ubuntu : `apt upgrade` met l'outil à jour. macOS, Windows et Linux hors APT : aucune commande de mise à jour, aucun signal qu'une version existe. La seule méthode est de relancer la commande d'installation, et ni l'outil, ni le README, ni le site ne le disent. Exemple réel : le Mac de développement exécute encore la 0.1.5 depuis `~/.local/bin` alors que la 0.1.8 est publiée.
 - Les installateurs (`installers/install.sh`, `install.ps1`) vérifient une somme SHA-256 téléchargée sur le même serveur que le binaire : c'est un contrôle d'intégrité, pas une preuve d'authenticité.
-- Le prototype `experiments/verification-mises-a-jour` (manifeste signé OpenPGP, refus des retours arrière) existe mais n'est pas intégré ; son README liste les points encore ouverts (rotation des clés, écriture atomique, licence LGPL de Sequoia, format de manifeste).
+- Au moment de l'audit, un prototype non intégré (manifeste signé OpenPGP, refus des retours arrière) laissait ouverts la rotation des clés, l'écriture atomique, la licence LGPL de Sequoia et le format de manifeste. `myeasytoolkit update` a suivi une autre voie ; le prototype a été retiré du dépôt et reste lisible dans l'historique (`d891868`).
 
 **Besoin** : une commande `myeasytoolkit update`, comme `rustup update`, `uv self update` ou `deno upgrade`, qui met l'outil à jour sur toutes les plateformes.
 
