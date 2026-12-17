@@ -1810,3 +1810,28 @@ fn every_screen_speaks_english_without_cutting_it() {
         &["Address of the file index", "Esc Cancel   Enter Open"],
     );
 }
+
+#[test]
+fn a_new_version_is_announced_without_hiding_anything() {
+    let folder = folder(&[("a.sh", ""), ("b.ps1", ""), ("c.md", "")]);
+    let mut screen = Screen::open(folder.path(), 100, 24);
+    let hidden = "1 script masqué (PowerShell absent), 1 autre";
+    let announced = "Version 9.8.7 disponible : myeasytoolkit update";
+    assert!(!screen.text().contains("disponible"));
+    let (sender, releases) = std::sync::mpsc::channel();
+    screen.app.releases = Some(releases);
+    sender.send(semver::Version::new(9, 8, 7)).unwrap();
+    screen.wait(|app| app.newer.is_some());
+    let text = screen.text();
+    assert!(text.contains(announced) && text.contains(hidden), "{text}");
+    // A message or the checked scripts come first.
+    screen.press(&[Esc]);
+    assert!(!screen.text().contains(announced));
+    screen.press(&[Down]);
+    assert!(screen.text().contains(announced));
+    // Without room for both, the announcement gives up its place.
+    let mut narrow = Screen::open(folder.path(), 80, 24);
+    narrow.app.newer = Some(semver::Version::new(9, 8, 7));
+    let text = narrow.text();
+    assert!(!text.contains(announced) && text.contains(hidden), "{text}");
+}

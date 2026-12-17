@@ -111,4 +111,5 @@ The tool speaks French or English. It follows the language of the terminal, or e
 | `LC_ALL`, `LC_MESSAGES` or `LANG` | Language, in this order of priority: `fr_FR.UTF-8` gives French |
 | `NO_COLOR=1` | No color; bold, underline and reverse video are enough to find your way |
 | `MYEASYTOOLKIT_ASCII=1` or `TERM=dumb` | ASCII symbols and frames, without color |
+| `MYEASYTOOLKIT_NO_UPDATE_CHECK=1` | Do not look for a [new version](mise-a-jour.en.md#be-told-about-a-new-version) |
 | `i` | Change symbols: simple, emoji or ASCII |

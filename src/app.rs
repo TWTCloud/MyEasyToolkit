@@ -11,6 +11,7 @@ use crate::{
     texts::{t, Problem},
     theme::Theme,
 };
+use semver::Version;
 use std::{
     collections::{HashMap, HashSet},
     sync::{mpsc, Arc},
@@ -264,6 +265,9 @@ pub struct App {
     pub overlays: Vec<Overlay>,
     pub loading: Option<Loading>,
     pub notice: Option<Notice>,
+    pub releases: Option<mpsc::Receiver<Version>>,
+    /// A published version newer than this one.
+    pub newer: Option<Version>,
 
     pub selection: Vec<Entry>,
     cleared: Vec<Entry>,
@@ -311,6 +315,8 @@ impl App {
             overlays: Vec::new(),
             loading: None,
             notice: None,
+            releases: None,
+            newer: None,
             selection: Vec::new(),
             cleared: Vec::new(),
             stop_on_error: true,
@@ -367,6 +373,9 @@ impl App {
             if generation == self.description_generation {
                 self.descriptions.insert(url, result);
             }
+        }
+        if let Some(version) = self.releases.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.newer = Some(version);
         }
         if let Some(loading) = &self.loading {
             if let Ok(result) = loading.receiver.try_recv() {

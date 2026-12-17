@@ -12,7 +12,9 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    sync::mpsc,
+    thread,
+    time::{Duration, SystemTime},
 };
 use tempfile::{NamedTempFile, TempPath};
 
@@ -23,6 +25,7 @@ const DPKG_FILE_LIST: &str = "/var/lib/dpkg/info/myeasytoolkit.list";
 const METADATA_LIMIT: u64 = 64 * 1024;
 const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
 const ARTIFACT_TIMEOUT: Duration = Duration::from_secs(600);
+const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 const DONE: i32 = 0;
 const FAILED: i32 = 1;
@@ -127,6 +130,82 @@ fn report_nothing_to_install(release: &Release) {
     } else {
         println!("{}", (t().up_to_date)(&installed));
     }
+}
+
+/// Cherche en arrière-plan une version plus récente, pour que l'interface la signale.
+/// Rien ne s'installe ici, et un échec reste silencieux : `update --check` l'explique.
+pub fn announcements() -> mpsc::Receiver<Version> {
+    let (sender, receiver) = mpsc::channel();
+    let unwanted = env::var_os("MYEASYTOOLKIT_NO_UPDATE_CHECK").is_some();
+    // Sans clé, aucune publication ne peut être vérifiée : rien ne sert de la demander.
+    let verifiable = trusted_keys(&setting("MET_UPDATE_KEYS", TRUSTED_KEYS)).is_ok();
+    if verifiable && !unwanted {
+        thread::spawn(move || {
+            let record = cache_directory()?.join("published-version");
+            let version = newer_version(&record, || {
+                published_release().ok().map(|release| release.version)
+            })?;
+            sender.send(version).ok()
+        });
+    }
+    receiver
+}
+
+/// La date du fichier `record` est celle de la dernière demande, son contenu la dernière
+/// version connue. La demande est notée avant d'être envoyée : un échec compte aussi, et
+/// rien n'est demandé si rien ne peut être noté.
+fn newer_version(record: &Path, request: impl FnOnce() -> Option<Version>) -> Option<Version> {
+    let now = SystemTime::now();
+    let asked_recently = fs::metadata(record)
+        .and_then(|file| file.modified())
+        .is_ok_and(|asked| {
+            now.duration_since(asked)
+                .is_ok_and(|age| age < ANNOUNCE_INTERVAL)
+        });
+    if !asked_recently {
+        fs::create_dir_all(record.parent()?).ok()?;
+        fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(record)
+            .and_then(|file| file.set_modified(now))
+            .ok()?;
+        if let Some(version) = request() {
+            fs::write(record, version.to_string()).ok()?;
+        }
+    }
+    let known = Version::parse(&fs::read_to_string(record).ok()?).ok()?;
+    (known > installed_version()).then_some(known)
+}
+
+#[cfg(windows)]
+fn cache_directory() -> Option<PathBuf> {
+    Some(absolute_path("LOCALAPPDATA")?.join("MyEasyToolkit"))
+}
+
+/// `sudo` peut garder le dossier personnel de l'utilisateur : un fichier écrit alors
+/// appartiendrait à root, et l'utilisateur ne serait plus jamais prévenu.
+#[cfg(unix)]
+fn cache_directory() -> Option<PathBuf> {
+    let home = absolute_path("HOME").filter(|home| is_ours(home))?;
+    if cfg!(target_os = "macos") {
+        return Some(home.join("Library/Caches/myeasytoolkit"));
+    }
+    let cache = absolute_path("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
+    Some(cache.join("myeasytoolkit"))
+}
+
+#[cfg(unix)]
+fn is_ours(directory: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(directory).is_ok_and(|found| found.uid() == rustix::process::geteuid().as_raw())
+}
+
+fn absolute_path(variable: &str) -> Option<PathBuf> {
+    env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 /// Télécharge et authentifie la description de la dernière publication.
@@ -409,6 +488,59 @@ mod tests {
             Path::new("/opt/autre/myeasytoolkit"),
             &list
         ));
+    }
+
+    #[test]
+    fn a_new_version_is_looked_for_once_a_day_even_after_a_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let record = directory.path().join("myeasytoolkit/published-version");
+        let date_record = |date| {
+            let file = fs::File::options().write(true).open(&record).unwrap();
+            file.set_modified(date).unwrap();
+        };
+        let hours = |count: u64| Duration::from_secs(count * 60 * 60);
+        let hours_pass = |count| date_record(SystemTime::now() - hours(count));
+        let unexpected = || panic!("une seule demande par jour");
+        let newer = Version::new(99, 0, 0);
+
+        assert_eq!(newer_version(&record, || None), None);
+        hours_pass(23);
+        assert_eq!(newer_version(&record, unexpected), None);
+        hours_pass(25);
+        let found = newer_version(&record, || Some(newer.clone()));
+        assert_eq!(found, Some(newer.clone()));
+        // Known until the next day, and after a day without network.
+        hours_pass(23);
+        assert_eq!(newer_version(&record, unexpected), Some(newer.clone()));
+        hours_pass(25);
+        assert_eq!(newer_version(&record, || None), Some(newer.clone()));
+        assert_eq!(newer_version(&record, unexpected), Some(newer));
+        // A clock set back does not stop the search for good.
+        date_record(SystemTime::now() + hours(1000));
+        // Once installed, nothing is left to announce.
+        let found = newer_version(&record, || Some(installed_version()));
+        assert_eq!(found, None);
+        assert_eq!(newer_version(&record, unexpected), None);
+    }
+
+    #[test]
+    fn nothing_is_asked_when_the_request_cannot_be_recorded() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("file");
+        fs::write(&file, "").unwrap();
+        let record = file.join("published-version");
+        assert_eq!(newer_version(&record, || panic!("demande non notée")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_home_of_another_account_is_left_alone() {
+        assert!(is_ours(tempfile::tempdir().unwrap().path()));
+        assert_eq!(
+            is_ours(Path::new("/")),
+            rustix::process::geteuid().is_root()
+        );
+        assert!(!is_ours(Path::new("/does-not-exist")));
     }
 
     #[cfg(target_os = "linux")]

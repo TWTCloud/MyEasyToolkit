@@ -712,6 +712,14 @@ fn draw_status(painter: &mut Painter, app: &App, areas: &Areas) {
     } else {
         vec![piece(format!("{text} "), theme.dim())]
     };
+    // The least urgent thing on this line: it never takes the place of another.
+    if let Some(version) = app.newer.as_ref().filter(|_| left.len() == 1) {
+        let announcement = piece((t.new_version)(version), theme.dim());
+        let used = pieces_width(&left) + width(&announcement.text) + pieces_width(&right);
+        if used < usize::from(areas.status.width) {
+            left.push(announcement);
+        }
+    }
     painter.split_line(areas.status, left, right);
 }
 
