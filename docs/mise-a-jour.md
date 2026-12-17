@@ -41,11 +41,24 @@ Move-Item -Force "$env:LOCALAPPDATA\MyEasyToolkit\bin\myeasytoolkit.previous.exe
 
 Au moindre écart, la version en place est conservée. Si l’outil signale une signature invalide, ne contournez pas le contrôle : [signalez-le en privé](../SECURITY.md).
 
-Chaque archive a aussi sa propre signature, pour un contrôle manuel avant une première installation. Avec [minisign](https://jedisct1.github.io/minisign/) et une clé de [`packaging/update-signing-keys.pub`](../packaging/update-signing-keys.pub) :
+## Vérifier une archive à la main
+
+Avant une première installation, téléchargez dans le même dossier l’archive, `manifest.json` et `manifest.json.minisig` depuis `https://packages.myeasytoolkit.com/releases/latest/`. Vérifiez le manifeste avec [minisign](https://jedisct1.github.io/minisign/) et une clé de [`packaging/update-signing-keys.pub`](../packaging/update-signing-keys.pub) :
 
 ```bash
-minisign -Vm myeasytoolkit-darwin-arm64.tar.gz -P CLE_PUBLIQUE
+minisign -Vm manifest.json -P CLE_PUBLIQUE
 ```
+
+Ouvrez ensuite `manifest.json` et contrôlez deux valeurs :
+
+1. `version` est bien la version attendue. Comparez-la à celle de [`Cargo.toml`](../Cargo.toml) sur `main`, qui peut la devancer juste avant une publication.
+2. `sha256` est l’empreinte de votre archive :
+
+   ```bash
+   shasum -a 256 myeasytoolkit-darwin-arm64.tar.gz
+   ```
+
+La signature `.minisig` propre à chaque archive prouve son origine, pas sa version : une ancienne archive signée la passe aussi. Elle ne suffit donc pas seule.
 
 ## Limites
 

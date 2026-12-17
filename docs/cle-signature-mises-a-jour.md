@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Vérificateur | `minisign-verify` : MIT, 1 crate, 66 Ko | `sequoia-openpgp` : LGPL, 232 crates, 1,9 Mo |
 | Expiration | Aucune : une vieille installation peut toujours se mettre à jour | 20 novembre 2028 : après rotation, les programmes qui ne connaissent pas la nouvelle sous-clé seraient bloqués |
-| Compromission | N’affecte pas APT | Affecterait APT et les mises à jour |
+| Compromission | N’affecte pas APT si seul le fichier de clé a fuité. Une fuite de l’environnement `prod` expose aussi la clé APT | Affecterait APT et les mises à jour |
 
 Tailles mesurées le 17 décembre 2026 sur un programme macOS arm64 minimal, compilé comme les versions publiées.
 
@@ -44,7 +44,7 @@ Choisissez un mot de passe différent pour chaque clé. L’option `-E` est néc
 3. Sauvegardez les deux fichiers `.key` hors ligne, leurs mots de passe séparément, puis effacez-les de la machine. Ne committez jamais un fichier `.key`.
 4. Après fusion sur `main`, lancez le workflow « Verify distribution signing key ». Il signe un fichier d’essai et le vérifie avec les clés du dépôt, sans rien publier.
 
-La publication s’arrête dès le premier job si un secret ou la clé publique manque, et plus tard si la clé ne correspond à aucune clé intégrée.
+La publication s’arrête dès le premier job si aucune clé publique n’est intégrée, et au job `sign-updates` si un secret manque ou si la clé ne correspond à aucune clé intégrée. Rien n’est publié dans ces cas.
 
 ## Remplacer la clé active
 
@@ -52,15 +52,30 @@ La publication s’arrête dès le premier job si un secret ou la clé publique 
 
 1. Créez une nouvelle clé de secours et ajoutez sa partie publique au fichier. Publiez cette version avec la clé active actuelle.
 2. Mettez l’ancienne clé de secours dans les deux secrets : elle devient la clé active. Publiez.
-3. Retirez l’ancienne clé publique du fichier dans une version ultérieure.
+3. Une fois cette publication vérifiée, détruisez toutes les sauvegardes de l’ancienne clé active et de son mot de passe : les installations qui n’ont pas été mises à jour l’acceptent encore.
+4. Retirez l’ancienne clé publique du fichier dans une version ultérieure.
 
 Une installation accepte la nouvelle clé active si sa version contenait déjà sa partie publique. Les plus anciennes doivent être réinstallées.
 
 **Clé compromise**
 
-1. Suspendez les publications et remplacez immédiatement les deux secrets par la clé de secours.
-2. Retirez la clé compromise du fichier, ajoutez une nouvelle clé de secours et publiez.
-3. Prévenez les utilisateurs par un canal indépendant du serveur de téléchargement. Tant qu’une installation n’est pas mise à jour, elle accepte encore la clé compromise ; un attaquant devrait aussi contrôler le serveur pour en profiter.
+La clé active ne vit qu’en CI : une fuite vient probablement de l’environnement `prod`, qui contient aussi la clé APT et le jeton de déploiement du site. Ne chargez pas la clé de secours dans cet environnement, elle serait exposée à son tour.
+
+1. **Contenir.** Suspendez les publications. Supprimez `UPDATE_SIGNING_KEY` et `UPDATE_SIGNING_PASSWORD`, puis remplacez tous les autres secrets de `prod`. Pour la clé APT, suivez [la procédure d’incident APT](incident-cle-apt.md).
+2. **Auditer.** Passez en revue les exécutions des workflows, les modifications de `.github/workflows/`, les accès au dépôt et les publications récentes. Ne continuez qu’une fois l’origine de la fuite connue et corrigée.
+3. **Préparer la version corrective.** Créez une nouvelle clé active hors ligne. Dans `packaging/update-signing-keys.pub`, remplacez la clé compromise par sa partie publique et gardez la clé de secours. Augmentez la version, puis fusionnez.
+4. **Signer hors ligne avec la clé de secours.** Lancez « Publish validated release » : sans les secrets de mise à jour, l’exécution construit les archives puis s’arrête à `sign-updates`. Si l’audit laisse un doute sur la CI, construisez plutôt les archives sur une machine de confiance. Sur une machine Linux de confiance, dans `bash`, à la racine du dépôt et sur le commit publié :
+
+   ```bash
+   gh run download ID_EXECUTION --repo TWTCloud/MyEasyToolkit --pattern 'release-*' --dir telechargement
+   mkdir release-artifacts && cp telechargement/*/* release-artifacts/
+   read -rsp 'Mot de passe de la clé de secours : ' UPDATE_SIGNING_PASSWORD && export UPDATE_SIGNING_PASSWORD
+   UPDATE_SIGNING_KEY="$(cat secours.key)" bash packaging/sign-updates.sh release-artifacts VERSION
+   ```
+
+5. **Publier à la main.** La CI ne sait pas reprendre un manifeste signé ailleurs. Rejouez sur cette machine les étapes du job `publish` à partir de « Create corresponding source archive », avec la nouvelle clé APT. Ce parcours n’a pas encore été répété de bout en bout : faites-le une fois avec des clés jetables avant d’en avoir besoin.
+6. **Prévenir les utilisateurs** par un canal indépendant du serveur de téléchargement. Tant qu’une installation n’est pas mise à jour, elle accepte encore la clé compromise ; un attaquant doit aussi contrôler ce que sert le serveur pour en profiter.
+7. **Rétablir la CI.** Chargez la nouvelle clé active dans `prod` seulement ensuite. Dès la première version qu’elle signe, les installations qui n’ont pas reçu la version corrective devront être réinstallées : laissez-leur le temps de la recevoir, en continuant si besoin à signer hors ligne.
 
 Si les deux clés sont perdues ou compromises, seule une réinstallation rétablit la confiance.
 
