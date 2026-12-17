@@ -14,8 +14,7 @@ trap 'rm -rf "$staging"' EXIT
 git -C "$repo_root" archive --prefix=myeasytoolkit-source/ HEAD | tar -x -C "$staging"
 (
   cd "$staging/myeasytoolkit-source"
-  cargo vendor --locked --versioned-dirs \
-    --sync experiments/verification-mises-a-jour/Cargo.toml vendor > "$staging/vendor-config.toml"
+  cargo vendor --locked --versioned-dirs vendor > "$staging/vendor-config.toml"
   printf '\n' >> .cargo/config.toml
   cat "$staging/vendor-config.toml" >> .cargo/config.toml
 )
