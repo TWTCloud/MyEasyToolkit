@@ -102,8 +102,11 @@ Les identifiants Basic sont demandés lors d’une réponse 401. Ils restent en 
 
 L’interface utilise les 16 couleurs nommées du terminal : elle suit son thème, clair ou sombre. Elle reste utilisable en 80 × 24, et les commandes essentielles restent accessibles dans des fenêtres plus petites.
 
+L’outil parle français ou anglais. Il suit la langue du terminal, sinon celle du système ; toute autre langue donne l’anglais. Pour en changer une seule fois : `LC_ALL=en_US.UTF-8 myeasytoolkit`.
+
 | Réglage | Effet |
 | --- | --- |
+| `LC_ALL`, `LC_MESSAGES` ou `LANG` | Langue, dans cet ordre de priorité : `fr_FR.UTF-8` donne le français |
 | `NO_COLOR=1` | Aucune couleur ; le gras, le souligné et l’inversion suffisent à se repérer |
 | `MYEASYTOOLKIT_ASCII=1` ou `TERM=dumb` | Symboles et cadres ASCII, sans couleur |
 | `i` | Changer de symboles : simples, emoji ou ASCII |

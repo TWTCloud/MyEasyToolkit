@@ -1,6 +1,7 @@
 //! `myeasytoolkit update` : met à jour une installation directe après avoir
 //! vérifié la signature de la publication. Voir docs/mise-a-jour.md.
 
+use crate::texts::t;
 use minisign_verify::{PublicKey, Signature};
 use reqwest::blocking::Client;
 use semver::Version;
@@ -17,8 +18,6 @@ use tempfile::{NamedTempFile, TempPath};
 
 const BASE_URL: &str = "https://packages.myeasytoolkit.com/releases/latest/";
 const TRUSTED_KEYS: &str = include_str!("../packaging/update-signing-keys.pub");
-const DOCUMENTATION: &str =
-    "https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.md";
 const APT_COMMAND: &str = "sudo apt update && sudo apt install --only-upgrade myeasytoolkit";
 const DPKG_FILE_LIST: &str = "/var/lib/dpkg/info/myeasytoolkit.list";
 const METADATA_LIMIT: u64 = 64 * 1024;
@@ -31,18 +30,6 @@ const USAGE_ERROR: i32 = 2;
 const PACKAGE_MANAGED: i32 = 3;
 /// Même convention que `dnf check-update` et `rustup check`.
 const UPDATE_AVAILABLE: i32 = 100;
-
-const USAGE: &str = "Usage : myeasytoolkit update [--check]
-
-  (sans option)  installe la dernière version publiée, après vérification de sa signature
-  --check        indique si une version plus récente existe, sans rien installer
-
-Codes de sortie :
-  0    à jour, ou mise à jour installée
-  1    échec ; la version en place est conservée
-  2    option inconnue
-  3    installation gérée par APT : rien n’a été modifié
-  100  --check : une version plus récente est disponible";
 
 /// La publication signée, décrite pour la plateforme de ce binaire.
 pub struct Release {
@@ -64,11 +51,15 @@ pub fn run(arguments: &[String]) -> i32 {
         [] => update(),
         ["--check"] => check(),
         ["--help" | "-h"] => {
-            println!("{USAGE}");
+            println!("{}", t().update_usage);
             Ok(DONE)
         }
         _ => {
-            eprintln!("Option inconnue : {}\n\n{USAGE}", arguments.join(" "));
+            eprintln!(
+                "{}\n\n{}",
+                (t().unknown_option)(&arguments.join(" ")),
+                t().update_usage
+            );
             Ok(USAGE_ERROR)
         }
     };
@@ -90,9 +81,8 @@ fn check() -> Result<i32, String> {
         "myeasytoolkit update"
     };
     println!(
-        "MyEasyToolkit {} est disponible (version installée : {}).\nPour l’installer : {command}",
-        release.version,
-        installed_version()
+        "{}",
+        (t().update_available)(&release.version, &installed_version(), command)
     );
     Ok(UPDATE_AVAILABLE)
 }
@@ -101,8 +91,8 @@ fn update() -> Result<i32, String> {
     let executable = current_executable()?;
     if is_package_managed(&executable) {
         println!(
-            "{} est géré par le gestionnaire de paquets du système : rien n’a été modifié.\nPour mettre à jour : {APT_COMMAND}",
-            display(&executable)
+            "{}",
+            (t().managed_by_packages)(&display(&executable), APT_COMMAND)
         );
         return Ok(PACKAGE_MANAGED);
     }
@@ -113,7 +103,7 @@ fn update() -> Result<i32, String> {
     }
     // Préparé avant le téléchargement : un dossier protégé se signale tout de suite.
     let staging = create_staging_file(&executable)?;
-    println!("Téléchargement de MyEasyToolkit {}…", release.version);
+    println!("{}", (t().downloading)(&release.version));
     let artifact = download(&release.file, release.size, ARTIFACT_TIMEOUT)?;
     verify_artifact(&release, &artifact)?;
     let staged = stage(
@@ -124,10 +114,8 @@ fn update() -> Result<i32, String> {
     check_starts(&staged, &release.version)?;
     let previous = replace(&executable, staged)?;
     println!(
-        "Signature vérifiée. MyEasyToolkit {} est installé : {}\nVersion précédente conservée : {}",
-        release.version,
-        display(&executable),
-        display(&previous)
+        "{}",
+        (t().update_installed)(&release.version, &display(&executable), &display(&previous))
     );
     Ok(DONE)
 }
@@ -135,12 +123,9 @@ fn update() -> Result<i32, String> {
 fn report_nothing_to_install(release: &Release) {
     let installed = installed_version();
     if release.version < installed {
-        println!(
-            "La version publiée ({}) est plus ancienne que la version installée ({installed}) : rien à installer.",
-            release.version
-        );
+        println!("{}", (t().published_is_older)(&release.version, &installed));
     } else {
-        println!("MyEasyToolkit {installed} est à jour.");
+        println!("{}", (t().up_to_date)(&installed));
     }
 }
 
@@ -175,12 +160,12 @@ fn artifact_name() -> Result<String, String> {
         "macos" => ("darwin", "tar.gz"),
         "linux" => ("linux", "tar.gz"),
         "windows" => ("windows", "exe"),
-        other => return Err(format!("Aucune publication n’existe pour {other}.")),
+        other => return Err((t().no_release_for)(other)),
     };
     let architecture = match consts::ARCH {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
-        other => return Err(format!("Aucune publication n’existe pour {other}.")),
+        other => return Err((t().no_release_for)(other)),
     };
     Ok(format!("myeasytoolkit-{system}-{architecture}.{extension}"))
 }
@@ -192,11 +177,9 @@ fn trusted_keys(text: &str) -> Result<Vec<PublicKey>, String> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(PublicKey::from_base64)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("Clé de vérification intégrée illisible : {e}"))?;
+        .map_err(|e| (t().key_unreadable)(&e.to_string()))?;
     if keys.is_empty() {
-        return Err(format!(
-            "Cette version ne contient pas de clé de vérification et ne peut pas se mettre à jour seule.\nConsultez {DOCUMENTATION}"
-        ));
+        return Err(format!("{}\n{}", t().no_key, t().update_guide));
     }
     Ok(keys)
 }
@@ -206,9 +189,7 @@ fn verify_signature(keys: &[PublicKey], content: &[u8], signature: &[u8]) -> Res
     if signature.is_some_and(|s| keys.iter().any(|k| k.verify(content, &s, false).is_ok())) {
         return Ok(());
     }
-    Err(format!(
-        "Signature de la publication invalide ou inconnue de cette version : rien n’a été modifié.\nConsultez {DOCUMENTATION}"
-    ))
+    Err(format!("{}\n{}", t().bad_signature, t().update_guide))
 }
 
 fn parse_manifest(manifest: &[u8], file: &str) -> Result<Release, String> {
@@ -217,7 +198,7 @@ fn parse_manifest(manifest: &[u8], file: &str) -> Result<Release, String> {
         .as_str()
         .and_then(|version| Version::parse(version).ok())
         .filter(|_| manifest["schema"] == 1 && manifest["product"] == "myeasytoolkit")
-        .ok_or("Manifeste de publication illisible par cette version.")?;
+        .ok_or(t().manifest_unreadable)?;
     let artifact = &manifest["artifacts"][file];
     match (artifact["size"].as_u64(), artifact["sha256"].as_str()) {
         (Some(size), Some(sha256)) => Ok(Release {
@@ -226,9 +207,7 @@ fn parse_manifest(manifest: &[u8], file: &str) -> Result<Release, String> {
             size,
             sha256: sha256.to_owned(),
         }),
-        _ => Err(format!(
-            "La version {version} n’est pas publiée pour cette plateforme ({file})."
-        )),
+        _ => Err((t().not_released_here)(&version, file)),
     }
 }
 
@@ -236,12 +215,8 @@ fn verify_artifact(release: &Release, content: &[u8]) -> Result<(), String> {
     if format!("{:x}", Sha256::digest(content)) == release.sha256 {
         Ok(())
     } else {
-        Err(mismatch(&release.file))
+        Err((t().not_as_signed)(&release.file))
     }
-}
-
-fn mismatch(file: &str) -> String {
-    format!("{file} ne correspond pas à la publication signée : rien n’a été modifié.")
 }
 
 fn download(file: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>, String> {
@@ -251,7 +226,7 @@ fn download(file: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>, String
         while let Some(source) = cause.source() {
             cause = source;
         }
-        format!("Téléchargement impossible depuis {base_url} ({cause}).\nVérifiez la connexion réseau, puis relancez la commande.")
+        (t().download_failed)(&base_url, &cause.to_string())
     };
     let response = Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -262,18 +237,15 @@ fn download(file: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>, String
         .and_then(|client| client.get(format!("{base_url}{file}")).send())
         .map_err(unreachable)?;
     if !response.status().is_success() {
-        return Err(format!(
-            "Le serveur de téléchargement ne fournit pas {file} (HTTP {}). Réessayez plus tard.",
-            response.status().as_u16()
-        ));
+        return Err((t().not_on_server)(file, response.status().as_u16()));
     }
     let mut content = Vec::new();
     response
         .take(limit + 1)
         .read_to_end(&mut content)
-        .map_err(|e| format!("Téléchargement de {file} interrompu : {e}"))?;
+        .map_err(|e| (t().download_interrupted)(file, &e.to_string()))?;
     if content.len() as u64 > limit {
-        return Err(mismatch(file));
+        return Err((t().not_as_signed)(file));
     }
     Ok(content)
 }
@@ -295,15 +267,15 @@ fn extract_binary(file: &str, artifact: Vec<u8>) -> Result<Vec<u8>, String> {
         Ok(None)
     };
     read()
-        .map_err(|e| format!("Archive {file} illisible : {e}"))?
-        .ok_or_else(|| format!("{file} ne contient pas myeasytoolkit."))
+        .map_err(|e| (t().archive_unreadable)(file, &e.to_string()))?
+        .ok_or_else(|| (t().archive_incomplete)(file))
 }
 
 fn current_executable() -> Result<PathBuf, String> {
     // Remplacer la cible d'un lien symbolique, pas le lien.
     env::current_exe()
         .and_then(fs::canonicalize)
-        .map_err(|e| format!("Emplacement de myeasytoolkit introuvable : {e}"))
+        .map_err(|e| (t().location_unknown)(&e.to_string()))
 }
 
 /// Sous Linux, `/usr` appartient au gestionnaire de paquets, sauf `/usr/local`.
@@ -329,15 +301,12 @@ fn create_staging_file(executable: &Path) -> Result<NamedTempFile, String> {
         .tempfile_in(directory)
         .map_err(|e| {
             let advice = if cfg!(windows) {
-                "Relancez la commande depuis un terminal administrateur.".to_owned()
+                t().retry_as_administrator.to_owned()
             } else {
-                format!("Relancez avec : sudo {} update", display(executable))
+                (t().retry_with_sudo)(&display(executable))
             };
-            format!(
-                "Le dossier {} n’est pas accessible en écriture ({}).\n{advice}",
-                display(directory),
-                e.kind()
-            )
+            let cause = (t().folder_not_writable)(&display(directory), &e.kind().to_string());
+            format!("{cause}\n{advice}")
         })
 }
 
@@ -346,7 +315,7 @@ fn stage(mut file: NamedTempFile, binary: &[u8], executable: &Path) -> Result<Te
         .and_then(|()| fs::metadata(executable))
         .and_then(|current| file.as_file().set_permissions(current.permissions()))
         .and_then(|()| file.as_file().sync_all())
-        .map_err(|e| format!("Écriture de la nouvelle version impossible : {e}"))?;
+        .map_err(|e| (t().new_version_not_written)(&e.to_string()))?;
     // Un fichier encore ouvert en écriture ne peut pas être exécuté.
     Ok(file.into_temp_path())
 }
@@ -359,9 +328,7 @@ fn check_starts(staged: &Path, version: &Version) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err(format!(
-            "MyEasyToolkit {version} ne démarre pas sur cette machine : la version en place est conservée."
-        ))
+        Err((t().new_version_does_not_start)(version))
     }
 }
 
@@ -371,15 +338,12 @@ fn replace(executable: &Path, staged: TempPath) -> Result<PathBuf, String> {
     let name = name.strip_suffix(consts::EXE_SUFFIX).unwrap_or(&name);
     let previous = executable.with_file_name(format!("{name}.previous{}", consts::EXE_SUFFIX));
     let failed = |e: io::Error| {
-        let advice = if cfg!(windows) {
-            "\nFermez les autres fenêtres MyEasyToolkit, puis relancez la commande."
+        let cause = (t().replacement_failed)(&display(executable), &e.to_string());
+        if cfg!(windows) {
+            format!("{cause}\n{}", t().close_other_windows)
         } else {
-            ""
-        };
-        format!(
-            "Remplacement de {} impossible : {e}. La version en place est conservée.{advice}",
-            display(executable)
-        )
+            cause
+        }
     };
     if cfg!(windows) {
         // Windows refuse d'écraser un exécutable lancé, mais accepte de le renommer.
@@ -387,11 +351,10 @@ fn replace(executable: &Path, staged: TempPath) -> Result<PathBuf, String> {
         if let Err(e) = staged.persist(executable) {
             return Err(match fs::rename(&previous, executable) {
                 Ok(()) => failed(e.error),
-                Err(_) => format!(
-                    "Remplacement interrompu : {}. Renommez {} en {} pour retrouver votre version.",
-                    e.error,
-                    display(&previous),
-                    display(executable)
+                Err(_) => (t().replacement_interrupted)(
+                    &e.error.to_string(),
+                    &display(&previous),
+                    &display(executable),
                 ),
             });
         }

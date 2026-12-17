@@ -1,0 +1,546 @@
+use super::{duration, problem, Fixed, Texts, INTERRUPTED};
+use crate::{
+    app::Scope,
+    keys::{Command, Section, Topic},
+    location::Source,
+    script::Shell,
+};
+use crossterm::event::KeyCode;
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+fn size(bytes: u64) -> String {
+    super::size(bytes, ["B", "KiB", "MiB"], ".")
+}
+
+fn scope(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Folder => "in this folder",
+        Scope::Subfolders => "in the subfolders",
+        Scope::Repository => "in the whole repository",
+    }
+}
+
+pub static ENGLISH: Texts = Texts {
+    source: |source| match source {
+        Source::Local => "Local",
+        Source::Http => "HTTP",
+        Source::Github => "GitHub",
+    },
+    address_title: |source| match source {
+        Source::Github => "Open a GitHub repository",
+        _ => "Open an HTTP repository",
+    },
+    address_label: |source| match source {
+        Source::Github => "Address of the public repository",
+        _ => "Address of the file index",
+    },
+    address_example: |source| match source {
+        Source::Github => "Example: https://github.com/community-scripts/ProxmoxVE",
+        _ => "Example: https://scripts.example.com/tools/",
+    },
+    invalid_address: Fixed(
+        "This address is not valid.",
+        "Check how it is written, for example https://example.com/scripts/.",
+    ),
+    unsupported_address: Fixed(
+        "This address is not supported.",
+        "Use http:// or https://, without credentials: they are asked for if the server needs them.",
+    ),
+    address_with_parameters: Fixed(
+        "The address contains parameters.",
+        "Remove everything from “?” or “#” onwards.",
+    ),
+    not_a_github_address: Fixed(
+        "This is not a GitHub address.",
+        "It must start with https://github.com/. For another site, choose HTTP.",
+    ),
+    not_a_github_repository: Fixed(
+        "This address is not a repository.",
+        "Keep only https://github.com/owner/repository, without any branch or subfolder.",
+    ),
+
+    login_title: |host| format!("Sign in to {host}"),
+    username: "Username",
+    password: "Password",
+    credentials_note: "Kept in memory until you quit, sent over HTTPS only.",
+    credentials_refused: Fixed(
+        "Wrong username or password.",
+        "Type them again, or cancel.",
+    ),
+    credentials_need_https: Fixed(
+        "This server asks for a password without an encrypted connection.",
+        "Use its https:// address: your credentials are never sent in clear text.",
+    ),
+    login_canceled: "Sign-in canceled",
+
+    loading: |name| format!("Loading {name}"),
+    canceled: "Loading canceled",
+    unknown_host: |host| {
+        problem(
+            format!("The server “{host}” cannot be found."),
+            "Check the spelling of the address and your Internet connection.",
+        )
+    },
+    connection_refused: |host| {
+        problem(
+            format!("“{host}” refuses the connection."),
+            "Check that the server is running and that the port is right.",
+        )
+    },
+    untrusted_certificate: |host| {
+        problem(
+            format!("The certificate of “{host}” is not trusted."),
+            "It may be expired or self-signed: check it before using this server.",
+        )
+    },
+    unreachable: |host| {
+        problem(
+            format!("The connection to “{host}” failed."),
+            "Check the address and your network (VPN, proxy, firewall), then try again.",
+        )
+    },
+    no_answer: |host, seconds| {
+        problem(
+            format!("“{host}” did not answer within {seconds} seconds."),
+            "Try again, or check your network (VPN, proxy, firewall).",
+        )
+    },
+    interrupted: |host, detail| {
+        problem(
+            format!("“{host}” interrupted the download."),
+            format!("Try again. Detail: {detail}"),
+        )
+    },
+    redirected: |host, target| {
+        problem(
+            format!("“{host}” redirects to another address."),
+            format!("If you trust it, type {target} yourself"),
+        )
+    },
+    http_status: |status, host| match status {
+        403 => problem(
+            format!("“{host}” denies access to this address (403)."),
+            "Check that this folder is public or that your account has access to it.",
+        ),
+        404 => problem(
+            format!("This address does not exist on “{host}” (404)."),
+            "Check the path. If it used to work, the contents may have moved.",
+        ),
+        429 => problem(
+            format!("“{host}” is receiving too many requests (429)."),
+            "Wait a few minutes before trying again.",
+        ),
+        500.. => problem(
+            format!("“{host}” reported an error ({status})."),
+            "The problem is on the server: try again later.",
+        ),
+        _ => problem(
+            format!("“{host}” answered with an error ({status})."),
+            "Check the address, then try again.",
+        ),
+    },
+    too_large: |limit| {
+        problem(
+            format!("This file is over the limit of {}.", size(limit)),
+            "Download it with another tool to read or run it.",
+        )
+    },
+    github_not_found: Fixed(
+        "This repository or folder cannot be found on GitHub.",
+        "Check the address. Private repositories are not supported.",
+    ),
+    github_moved: Fixed(
+        "This repository was renamed or moved.",
+        "Open it on github.com to find its new address.",
+    ),
+    github_rate_limit: |minutes| {
+        problem(
+            "GitHub limits requests without an account to 60 per hour.",
+            match minutes {
+                Some(minutes) => format!(
+                    "Try again in {minutes} minute{}. Folders already opened stay available.",
+                    plural(minutes as usize)
+                ),
+                None => "Try again later. Folders already opened stay available.".into(),
+            },
+        )
+    },
+    github_unreadable: Fixed(
+        "The answer from GitHub is not a list of files.",
+        "Try again. If it keeps failing, see www.githubstatus.com.",
+    ),
+    github_folder_too_large: Fixed(
+        "This folder contains more than 1,000 items.",
+        "GitHub does not list them all: clone the repository, then open it locally.",
+    ),
+    invalid_path: Fixed(
+        "This path cannot be opened.",
+        "Only folders and regular files are supported.",
+    ),
+    access_denied: |name| {
+        problem(
+            format!("Access denied: {name}"),
+            "Check your permissions on this item.",
+        )
+    },
+    missing: |name| {
+        problem(
+            format!("Not found: {name}"),
+            "It was moved or deleted. Refresh the list with r.",
+        )
+    },
+    unreadable: |name, detail| problem(format!("Cannot read {name}"), detail),
+    no_current_folder: Fixed(
+        "The starting folder cannot be found.",
+        "Run myeasytoolkit again from an existing folder.",
+    ),
+
+    search_placeholder: |count| match count {
+        0 => "Search".into(),
+        1 => "Search this folder (1 item)".into(),
+        _ => format!("Search {count} items"),
+    },
+    search_count: |count| match count {
+        0 => "no results".into(),
+        _ => format!("{count} result{}", plural(count)),
+    },
+    scope,
+    search_further: |query, place| format!("Search for “{query}” {}", scope(place)),
+    search_incomplete: "incomplete search",
+    no_match: |query, place| format!("No name contains “{query}” {}.", scope(place)),
+    no_match_advice: "Esc clears the search.",
+    empty_folder: "This folder is empty.",
+    nothing_compatible: "No folder and no script to run here.",
+    nothing_compatible_advice: "Press t to show every file.",
+    hidden: |scripts, shell, others| {
+        let mut parts = Vec::new();
+        if scripts > 0 {
+            let reason = match shell {
+                Some(Shell::Bash) => "no Bash",
+                Some(Shell::PowerShell) => "no PowerShell",
+                None => "no interpreter",
+            };
+            parts.push(format!(
+                "{scripts} script{} hidden ({reason})",
+                plural(scripts)
+            ));
+        }
+        if others > 0 {
+            parts.push(if scripts > 0 {
+                format!("{others} other{}", plural(others))
+            } else {
+                format!("{others} file{} hidden", plural(others))
+            });
+        }
+        parts.join(", ")
+    },
+    parent_folder: "Parent folder",
+    folder: "Folder",
+    queue: |count| format!("{count} selected"),
+    queue_more: |count| format!("and {count} more"),
+    selection_cleared: |count, key| {
+        format!("{count} script{} deselected · {key} to undo", plural(count))
+    },
+    nothing_to_run: "Move to a script, or select several with Space.",
+    escape_does_not_quit: |key| format!("Esc does not quit: press {key} to quit."),
+
+    loading_code: "Loading the code",
+    read_code: |key| format!("{key} to read the code"),
+    code_summary: |shell, bytes, lines| {
+        let kind = match shell {
+            Some(Shell::Bash) => "Bash · ",
+            Some(Shell::PowerShell) => "PowerShell · ",
+            None => "",
+        };
+        format!("{kind}{} · {lines} line{}", size(bytes), plural(lines))
+    },
+    code_truncated: |shown| {
+        problem(
+            format!("File too large: only its first {} can be read here.", size(shown)),
+            "Check it in an editor, then run it from your terminal.",
+        )
+    },
+    hidden_characters: "This file contains invisible characters, replaced here with \u{fffd}.",
+    empty_file: "This file is empty.",
+    run_question: "Run this script with your permissions?",
+    run_question_short: "Run it?",
+    shell: |shell| match shell {
+        Shell::Bash => "Bash",
+        Shell::PowerShell => "PowerShell",
+    },
+    shell_missing: |shell| match shell {
+        Shell::Bash => problem(
+            "Bash cannot be found on this machine.",
+            "Install it, then start myeasytoolkit again.",
+        ),
+        Shell::PowerShell => problem(
+            "PowerShell cannot be found on this machine.",
+            "Install it (pwsh command), then start myeasytoolkit again.",
+        ),
+    },
+    changed_since_read: "The script has just changed: read it again before running it.",
+    changed_before_series: Fixed(
+        "The script has changed since you read it.",
+        "Read it again from the batch list, then run the batch again.",
+    ),
+    description_empty: "The description is empty.",
+    description_loading: "Loading the description…",
+    description_too_large: "Description too large (32 KiB at most).",
+    description_unreadable: "Unreadable description: UTF-8 text expected.",
+    description_unavailable: "Description unavailable or too large.",
+
+    go_back: "Back",
+    cancel: "Cancel",
+    close: "Close",
+    open: "Open",
+    next: "Continue",
+    sign_in: "Sign in",
+    retry: "Try again",
+    execute: "Run",
+    read: "Read the code",
+    stay: "Stay",
+    quit: "Quit",
+    rerun: "Run again",
+    save_output: "Save",
+    see_output: "See the output",
+    interrupt: "Interrupt",
+    history: "Scroll back",
+    scroll: "Scroll",
+    choose: "Choose",
+    list: "List",
+    clear_search: "Clear",
+
+    series_question: |count| match count {
+        1 => "Run this script?".into(),
+        _ => format!("Run these {count} scripts, in this order?"),
+    },
+    series_start: "Run",
+    stop_on_error: |stop| {
+        if stop {
+            "Stop on error: yes"
+        } else {
+            "Stop on error: no"
+        }
+    },
+    series_progress: |position, total| format!("{position}/{total}"),
+    series_summary: |succeeded, failed, skipped| {
+        let mut parts = vec![format!("{succeeded} succeeded")];
+        if failed > 0 {
+            parts.push(format!("{failed} failed"));
+        }
+        if skipped > 0 {
+            parts.push(format!("{skipped} not run"));
+        }
+        format!("Batch finished: {}", parts.join(", "))
+    },
+    not_run: "not run",
+
+    running: "Running",
+    finished: "Finished",
+    failed: |code| format!("Failed (code {code})"),
+    could_not_start: |cause| format!("did not start: {cause}"),
+    exit_code: |code| format!("code {code}"),
+    exit_hint: |code| match code {
+        126 => Some("A command in the script is not executable."),
+        127 => Some("A command used by the script is not installed."),
+        INTERRUPTED => Some("The script was interrupted."),
+        137 | 143 => Some("The script was stopped by the system."),
+        _ => None,
+    },
+    run_finished: |name, elapsed| format!("{name}: finished · {}", duration(elapsed)),
+    run_failed: |name, code, elapsed| {
+        format!("{name}: failed (code {code}) · {}", duration(elapsed))
+    },
+    console_problem: |detail| {
+        problem(
+            "The script could not be started.",
+            format!("Detail: {detail}"),
+        )
+    },
+    output_saved: |file| format!("Output saved to {file}, in the folder you started from."),
+    output_not_saved: |detail| format!("Cannot write to the folder you started from: {detail}"),
+    no_output: "This script printed nothing.",
+    output_title: |name| format!("Output of {name}"),
+    duration,
+
+    problem_title: "This did not work",
+    quit_title: "Quit MyEasyToolkit?",
+    quit_question: |count| match count {
+        1 => "1 script is selected: it will not be remembered.".into(),
+        _ => format!("{count} scripts are selected: they will not be remembered."),
+    },
+    help_title: "Help",
+    section: |section| match section {
+        Section::Browse => "Browse",
+        Section::Run => "Run",
+        Section::Reading => "While reading a script",
+        Section::Console => "While a script runs",
+        Section::General => "General",
+    },
+    topic: |topic| match topic {
+        Topic::Move => "Move through the list",
+        Topic::Pages => "Move by one page",
+        Topic::Ends => "Go to the start or the end",
+        Topic::Open => "Open the folder, or read the script",
+        Topic::Parent => "Go up to the parent folder",
+        Topic::Search => "Search the folder, then further",
+        Topic::Filter => "Show everything, or only compatible scripts",
+        Topic::Refresh => "Refresh the folder",
+        Topic::Sources => "Open a source: local, HTTP or GitHub",
+        Topic::Address => "Change the address of the repository",
+        Topic::Toggle => "Select the script: the number gives the running order",
+        Topic::Run => "Run the selected scripts, or else the highlighted one",
+        Topic::Clear => "Deselect everything, then undo",
+        Topic::Scroll => "Scroll the code",
+        Topic::Execute => "Run, after reading",
+        Topic::StopOnError => "In a batch: whether to stop at the first error",
+        Topic::Interrupt => "Interrupt the script",
+        Topic::History => "Scroll back through the output, or use the wheel",
+        Topic::Save => "Script finished: save the output to a file",
+        Topic::Rerun => "Script finished: read it again, then run it again",
+        Topic::Back => "Cancel or go back",
+        Topic::Zones => "Move from one area to the next",
+        Topic::Glyphs => "Change symbols: simple, emoji or ASCII",
+        Topic::Help => "Show this help",
+        Topic::Quit => "Quit",
+        Topic::QuitNow => "Quit without confirmation",
+    },
+    command: |command| match command {
+        Command::Open => "Open",
+        Command::Parent => "Up",
+        Command::Toggle => "Select",
+        Command::Search => "Search",
+        Command::Run => "Run",
+        Command::Clear => "Deselect",
+        Command::Refresh => "Refresh",
+        Command::Help => "Help",
+        Command::Quit => "Quit",
+        Command::Back => "Cancel",
+        Command::Address => "Address",
+        Command::Filter => "Filter",
+        Command::Glyphs => "Symbols",
+        _ => "",
+    },
+    show_all: "Show all",
+    show_compatible: "Compatible",
+    key: |key| match key {
+        KeyCode::Enter => "Enter".into(),
+        KeyCode::Esc => "Esc".into(),
+        KeyCode::Char(' ') => "Space".into(),
+        KeyCode::Tab => "Tab".into(),
+        KeyCode::BackTab => "Shift+Tab".into(),
+        KeyCode::Backspace => "Backspace".into(),
+        KeyCode::Up => "↑".into(),
+        KeyCode::Down => "↓".into(),
+        KeyCode::Left => "←".into(),
+        KeyCode::Right => "→".into(),
+        KeyCode::PageUp => "PgUp".into(),
+        KeyCode::PageDown => "PgDn".into(),
+        KeyCode::Home => "Home".into(),
+        KeyCode::End => "End".into(),
+        KeyCode::F(number) => format!("F{number}"),
+        KeyCode::Char(c) => c.to_string(),
+        _ => String::new(),
+    },
+    shift: "Shift",
+    usage: "\
+Usage: myeasytoolkit [ADDRESS]
+       myeasytoolkit update [--check]
+
+Find a Bash or PowerShell script, read its code, then run it.
+
+Examples
+  myeasytoolkit                                   the current folder
+  myeasytoolkit https://github.com/community-scripts/ProxmoxVE
+  myeasytoolkit https://scripts.example.com/tools/
+
+Options
+  -h, --help         show this help
+  -V, --version      show the version
+  update [--check]   update the tool (installed without APT), or only check
+",
+    usage_notes: "\
+Environment variables
+  NO_COLOR=1                 interface without color
+  MYEASYTOOLKIT_ASCII=1      ASCII symbols, without color
+  LC_ALL, LANG               language: French (fr_FR), otherwise English
+
+Nothing runs without confirmation. Scripts have the permissions of your account:
+read them before running them.
+Guide: https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/usage.fr.md",
+    sources_of_this_version: |url| format!("Source code of this version: {url}"),
+    yes: KeyCode::Char('y'),
+
+    update_usage: "\
+Usage: myeasytoolkit update [--check]
+
+  (no option)  install the latest published version, after checking its signature
+  --check      tell whether a newer version exists, without installing anything
+
+Exit codes:
+  0    up to date, or update installed
+  1    failure; the installed version is kept
+  2    unknown option
+  3    installation managed by APT: nothing was changed
+  100  --check: a newer version is available",
+    update_guide: "See https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.md",
+    unknown_option: |option| format!("Unknown option: {option}"),
+    update_available: |published, installed, command| {
+        format!("MyEasyToolkit {published} is available (installed version: {installed}).\nTo install it: {command}")
+    },
+    managed_by_packages: |program, command| {
+        format!("{program} is managed by the system package manager: nothing was changed.\nTo update it: {command}")
+    },
+    downloading: |version| format!("Downloading MyEasyToolkit {version}…"),
+    update_installed: |version, program, previous| {
+        format!("Signature verified. MyEasyToolkit {version} is installed: {program}\nPrevious version kept: {previous}")
+    },
+    published_is_older: |published, installed| {
+        format!("The published version ({published}) is older than the installed one ({installed}): nothing to install.")
+    },
+    up_to_date: |installed| format!("MyEasyToolkit {installed} is up to date."),
+    no_release_for: |system| format!("There is no release for {system}."),
+    key_unreadable: |detail| format!("Unreadable built-in verification key: {detail}"),
+    no_key: "This version has no verification key and cannot update itself.",
+    bad_signature: "The signature of the release is invalid or unknown to this version: nothing was changed.",
+    manifest_unreadable: "This version cannot read the release manifest.",
+    not_released_here: |version, file| {
+        format!("Version {version} is not released for this platform ({file}).")
+    },
+    not_as_signed: |file| {
+        format!("{file} does not match the signed release: nothing was changed.")
+    },
+    download_failed: |server, detail| {
+        format!("Cannot download from {server} ({detail}).\nCheck the network connection, then run the command again.")
+    },
+    not_on_server: |file, status| {
+        format!("The download server does not provide {file} (HTTP {status}). Try again later.")
+    },
+    download_interrupted: |file, detail| format!("Download of {file} interrupted: {detail}"),
+    archive_unreadable: |file, detail| format!("Unreadable archive {file}: {detail}"),
+    archive_incomplete: |file| format!("{file} does not contain myeasytoolkit."),
+    location_unknown: |detail| format!("Cannot find where myeasytoolkit is installed: {detail}"),
+    folder_not_writable: |folder, detail| {
+        format!("The folder {folder} is not writable ({detail}).")
+    },
+    retry_as_administrator: "Run the command again from an administrator terminal.",
+    retry_with_sudo: |program| format!("Run again with: sudo {program} update"),
+    new_version_not_written: |detail| format!("Cannot write the new version: {detail}"),
+    new_version_does_not_start: |version| {
+        format!("MyEasyToolkit {version} does not start on this machine: the installed version is kept.")
+    },
+    replacement_failed: |program, detail| {
+        format!("Cannot replace {program}: {detail}. The installed version is kept.")
+    },
+    close_other_windows: "Close the other MyEasyToolkit windows, then run the command again.",
+    replacement_interrupted: |detail, previous, program| {
+        format!("Replacement interrupted: {detail}. Rename {previous} to {program} to get your version back.")
+    },
+};

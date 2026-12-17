@@ -39,7 +39,7 @@ La liste est la zone principale : une ligne par élément, sans cadre.
 
 ## Textes
 
-Tous les textes affichés sont dans `src/texts.rs`, y compris les pluriels et les formats. Ajouter une langue revient à ajouter une seconde valeur de `Texts`. Une erreur indique sa cause, puis ce que l’utilisateur peut faire.
+Tous les textes affichés, y compris les pluriels et les formats, sont dans `src/texts/french.rs` et `src/texts/english.rs`. `src/texts.rs` décrit la structure commune et choisit la langue : un texte ajouté dans une seule langue ne compile pas. Une erreur indique sa cause, puis ce que l’utilisateur peut faire.
 
 ## Organisation du code
 
