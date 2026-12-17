@@ -41,15 +41,7 @@ fn visible(line: &str, hidden: &mut bool) -> String {
     for c in line.chars() {
         match c {
             '\t' => output.push_str("    "),
-            '\u{200b}'..='\u{200c}'
-            | '\u{200e}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{feff}' => {
-                *hidden = true;
-                output.push(HIDDEN_MARK);
-            }
-            c if c.is_control() => {
+            c if c.is_control() || is_invisible(c) => {
                 *hidden = true;
                 output.push(HIDDEN_MARK);
             }
@@ -57,6 +49,16 @@ fn visible(line: &str, hidden: &mut bool) -> String {
         }
     }
     output
+}
+
+/// Format characters, blank letters and separators that a terminal shows as nothing.
+/// The joiner U+200D is left out: emoji need it.
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{180e}'
+        | '\u{200b}'..='\u{200c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{e0000}'..='\u{e007f}')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,6 +286,18 @@ mod tests {
             .into_iter()
             .map(|(range, token)| (&line[range], token))
             .collect()
+    }
+
+    #[test]
+    fn every_known_invisible_character_is_reported() {
+        for c in "\u{ad}\u{61c}\u{200b}\u{2028}\u{202e}\u{2066}\u{3164}\u{feff}\u{e0041}".chars() {
+            let code = Code::new(format!("rm{c} -rf").into_bytes(), 0);
+            assert!(code.hidden_characters, "{c:?}");
+            assert_eq!(code.lines, ["rm\u{fffd} -rf"], "{c:?}");
+        }
+        for text in ["écho 👩\u{200d}💻", "echo 界 e\u{301}"] {
+            assert!(!Code::new(text.into(), 0).hidden_characters, "{text}");
+        }
     }
 
     #[test]
