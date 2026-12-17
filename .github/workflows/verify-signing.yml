@@ -75,3 +75,20 @@ jobs:
           done
           echo "La recette sans publication ne s'est pas terminée dans le délai prévu." >&2
           exit 1
+  verify-updates:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Sign a sample with the update key without publishing
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sample="$(mktemp -d)"
+          printf 'sample' > "$sample/myeasytoolkit-sample.tar.gz"
+          bash packaging/sign-updates.sh "$sample" 0.0.0

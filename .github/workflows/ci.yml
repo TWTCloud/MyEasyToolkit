@@ -72,6 +72,10 @@ jobs:
         run: |
           sudo apt-get install -y ./dist/*.deb
           myeasytoolkit --version
+          # Un binaire installé par APT ne doit jamais se remplacer lui-même.
+          code=0
+          myeasytoolkit update || code=$?
+          [[ "$code" == 3 ]]
       - name: Verify signed APT repository
         if: runner.os == 'Linux'
         shell: bash
@@ -170,3 +174,12 @@ jobs:
       - run: bash tests/install-shell.sh
       - run: bash tests/release-revision.sh
       - run: bash tests/publish-release.sh
+
+  update-signing:
+    # minisign n'est pas empaqueté dans Ubuntu 22.04.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - run: bash tests/sign-updates.sh
