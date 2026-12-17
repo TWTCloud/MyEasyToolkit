@@ -179,20 +179,33 @@ fn newer_version(record: &Path, request: impl FnOnce() -> Option<Version>) -> Op
     (known > installed_version()).then_some(known)
 }
 
+#[cfg(windows)]
 fn cache_directory() -> Option<PathBuf> {
-    let folder = |variable| {
-        env::var_os(variable)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    if cfg!(windows) {
-        Some(folder("LOCALAPPDATA")?.join("MyEasyToolkit"))
-    } else if cfg!(target_os = "macos") {
-        Some(folder("HOME")?.join("Library/Caches/myeasytoolkit"))
-    } else {
-        let cache = folder("XDG_CACHE_HOME").or_else(|| Some(folder("HOME")?.join(".cache")));
-        Some(cache?.join("myeasytoolkit"))
+    Some(absolute_path("LOCALAPPDATA")?.join("MyEasyToolkit"))
+}
+
+/// `sudo` peut garder le dossier personnel de l'utilisateur : un fichier écrit alors
+/// appartiendrait à root, et l'utilisateur ne serait plus jamais prévenu.
+#[cfg(unix)]
+fn cache_directory() -> Option<PathBuf> {
+    let home = absolute_path("HOME").filter(|home| is_ours(home))?;
+    if cfg!(target_os = "macos") {
+        return Some(home.join("Library/Caches/myeasytoolkit"));
     }
+    let cache = absolute_path("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
+    Some(cache.join("myeasytoolkit"))
+}
+
+#[cfg(unix)]
+fn is_ours(directory: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(directory).is_ok_and(|found| found.uid() == rustix::process::geteuid().as_raw())
+}
+
+fn absolute_path(variable: &str) -> Option<PathBuf> {
+    env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 /// Télécharge et authentifie la description de la dernière publication.
@@ -517,6 +530,17 @@ mod tests {
         fs::write(&file, "").unwrap();
         let record = file.join("published-version");
         assert_eq!(newer_version(&record, || panic!("demande non notée")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_home_of_another_account_is_left_alone() {
+        assert!(is_ours(tempfile::tempdir().unwrap().path()));
+        assert_eq!(
+            is_ours(Path::new("/")),
+            rustix::process::geteuid().is_root()
+        );
+        assert!(!is_ours(Path::new("/does-not-exist")));
     }
 
     #[cfg(target_os = "linux")]

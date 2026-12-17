@@ -1300,6 +1300,7 @@ dependencies = [
  "portable-pty",
  "ratatui",
  "reqwest",
+ "rustix",
  "scraper",
  "semver",
  "serde_json",

@@ -15,7 +15,7 @@ Versions up to 0.1.8 do not have this command: run the installation command of y
 
 The interface says so at the bottom of the screen, without installing anything. At most once a day, it downloads the signed description of the latest release in the background; the request only sends the version of the tool. Without a network, only a version already known is shown.
 
-To never make this request, set `MYEASYTOOLKIT_NO_UPDATE_CHECK=1`. The date and the known version are in the file `published-version`:
+To never make this request, set `MYEASYTOOLKIT_NO_UPDATE_CHECK=1`. Started with `sudo` while keeping the home folder of another account, the tool asks and writes nothing. The date and the known version are in the file `published-version`:
 
 | System | Folder |
 | --- | --- |

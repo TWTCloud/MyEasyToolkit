@@ -15,7 +15,7 @@ Les versions jusqu’à la 0.1.8 n’ont pas cette commande : relancez une fois 
 
 L’interface le signale en bas de l’écran, sans rien installer. Au plus une fois par jour, elle télécharge en arrière-plan la description signée de la dernière publication ; la demande ne transmet que la version de l’outil. Sans réseau, seule une version déjà connue est signalée.
 
-Pour ne jamais faire cette demande, définissez `MYEASYTOOLKIT_NO_UPDATE_CHECK=1`. La date et la version connue sont dans le fichier `published-version` :
+Pour ne jamais faire cette demande, définissez `MYEASYTOOLKIT_NO_UPDATE_CHECK=1`. Lancé avec `sudo` en gardant le dossier personnel d’un autre compte, l’outil ne demande et n’écrit rien. La date et la version connue sont dans le fichier `published-version` :
 
 | Système | Dossier |
 | --- | --- |

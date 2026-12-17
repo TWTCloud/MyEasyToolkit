@@ -482,7 +482,12 @@ impl Scene {
                 sink.lock().unwrap().extend_from_slice(&buffer[..count]);
             }
         });
-        let screen = || String::from_utf8_lossy(&displayed.lock().unwrap()).into_owned();
+        // Windows peut couper un texte par une séquence : seul l'écran obtenu compte.
+        let screen = || {
+            let mut terminal = vt100::Parser::new(24, 100, 0);
+            terminal.process(&displayed.lock().unwrap());
+            terminal.screen().contents()
+        };
         let deadline = Instant::now() + Duration::from_secs(15);
         while !screen().contains(expected) {
             assert!(Instant::now() < deadline, "{expected} :\n{}", screen());
@@ -493,7 +498,8 @@ impl Scene {
             assert!(Instant::now() < deadline, "{}", screen());
             thread::sleep(Duration::from_millis(20));
         }
-        screen()
+        let displayed = displayed.lock().unwrap();
+        String::from_utf8_lossy(&displayed).into_owned()
     }
 }
 
