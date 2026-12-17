@@ -79,7 +79,7 @@ impl<'a, 'b> Painter<'a, 'b> {
     }
 
     /// Several pieces that form a single button.
-    pub fn group(&mut self, area: Rect, pieces: [Piece; 2], target: Target) -> Rect {
+    pub fn group(&mut self, area: Rect, pieces: [Piece; 3], target: Target) -> Rect {
         let rest = self.line(area, pieces.into());
         self.zones.add(
             Rect::new(area.x, area.y, rest.x.saturating_sub(area.x), 1),
@@ -124,7 +124,7 @@ impl<'a, 'b> Painter<'a, 'b> {
     }
 
     /// The one notation for a shortcut: the key, then what it does.
-    pub fn shortcut(&self, key: &str, label: &str, focused: bool) -> [Piece; 2] {
+    pub fn shortcut(&self, key: &str, label: &str, focused: bool) -> [Piece; 3] {
         let (key_style, label_style) = if focused {
             (self.theme.focused(), self.theme.focused())
         } else {
@@ -132,7 +132,8 @@ impl<'a, 'b> Painter<'a, 'b> {
         };
         [
             piece(key, key_style),
-            piece(format!(" {label}"), label_style),
+            piece(" ", label_style),
+            piece(label, label_style),
         ]
     }
 

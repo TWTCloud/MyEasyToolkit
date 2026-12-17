@@ -846,6 +846,22 @@ fn invalid_address_remains_editable_and_its_error_disappears_after_edit() {
 }
 
 #[test]
+fn a_github_page_means_its_repository_whatever_the_way_it_is_written() {
+    for address in ["github.com/TWTCloud", "https://github.com/TWTCloud"] {
+        let mut screen = Screen::new(80, 24);
+        screen.app.start(Some(address));
+        assert!(screen.app.loading.is_none());
+        assert!(screen.text().contains("ne désigne pas un dépôt"));
+        screen.address().input.clear();
+        screen.app.choose_source(Source::Http);
+        screen.address().input.clear();
+        screen.write(address);
+        screen.press(&[Enter]);
+        assert!(screen.text().contains("ne désigne pas un dépôt"));
+    }
+}
+
+#[test]
 fn connection_error_returns_to_the_address_with_its_cause() {
     let (address, server) = serve(vec![(404, "")]);
     let mut screen = Screen::new(80, 24);
@@ -964,7 +980,7 @@ fn a_script_is_read_before_it_can_be_executed() {
     screen.app.finish_run(run, Ok(outcome(3)));
     // Back to the list without another dialog.
     assert!(screen.dialog().is_none());
-    assert!(screen.text().contains("test.sh : échec, code 3, en 2 s"));
+    assert!(screen.text().contains("test.sh : échec (code 3) · 2 s"));
 }
 
 #[test]

@@ -19,6 +19,9 @@ pub struct Problem {
     pub advice: String,
 }
 
+/// Exit code that shells give to a command stopped by Ctrl+C.
+pub const INTERRUPTED: u32 = 130;
+
 fn problem(cause: impl Into<String>, advice: impl Into<String>) -> Problem {
     Problem {
         cause: cause.into(),
@@ -524,13 +527,13 @@ static FRENCH: Texts = Texts {
     exit_hint: |code| match code {
         126 => Some("Une commande du script n’est pas exécutable."),
         127 => Some("Une commande utilisée par le script n’est pas installée."),
-        130 => Some("Le script a été interrompu."),
+        INTERRUPTED => Some("Le script a été interrompu."),
         137 | 143 => Some("Le script a été arrêté par le système."),
         _ => None,
     },
-    run_finished: |name, elapsed| format!("{name} : terminé en {}", duration(elapsed)),
+    run_finished: |name, elapsed| format!("{name} : terminé · {}", duration(elapsed)),
     run_failed: |name, code, elapsed| {
-        format!("{name} : échec, code {code}, en {}", duration(elapsed))
+        format!("{name} : échec (code {code}) · {}", duration(elapsed))
     },
     console_problem: |detail| {
         problem(

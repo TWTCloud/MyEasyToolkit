@@ -110,7 +110,7 @@ fn check_interactive_failure(batch: bool) {
         wait_for("ERREUR: bonjour");
         wait_for("Échec (code 1)");
         writer.write_all(b"\r").unwrap();
-        wait_for("échec, code 1");
+        wait_for("échec (code 1)");
     }
     writer.write_all(b"q").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);

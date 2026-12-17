@@ -631,7 +631,7 @@ impl App {
         let Some(address) = address else {
             return self.choose_source(Source::Local);
         };
-        let source = if address.starts_with(address_prefix(Source::Github)) {
+        let source = if is_github_page(address) {
             Source::Github
         } else {
             Source::Http
@@ -649,9 +649,7 @@ impl App {
             return;
         };
         let text = form.input.text.trim();
-        // A GitHub page is not a file index: its address means the repository.
-        let github = *source == Source::Github || text.starts_with(address_prefix(Source::Github));
-        let url = if github {
+        let url = if *source == Source::Github || is_github_page(text) {
             github_url(text)
         } else {
             normalize_url(text)
@@ -1202,7 +1200,12 @@ fn fetch(repo: &Repository, action: &Action) -> Result<Fetched, FetchError> {
     }
 }
 
-pub fn address_prefix(source: Source) -> &'static str {
+/// A GitHub page is not a file index: its address means the repository.
+fn is_github_page(address: &str) -> bool {
+    normalize_url(address).is_ok_and(|url| url.host_str() == Some("github.com"))
+}
+
+fn address_prefix(source: Source) -> &'static str {
     match source {
         Source::Github => "https://github.com/",
         _ => "https://",

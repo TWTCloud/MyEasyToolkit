@@ -5,9 +5,9 @@ use crate::{
     keys::{Button, RERUN, SAVE},
     location::location_label,
     mouse::{Target, Zones},
-    paint::{key_label, piece, Painter, Piece},
+    paint::{key_label, piece, Painter},
     script::prepare_script,
-    texts::{t, Problem},
+    texts::{t, Problem, INTERRUPTED},
     theme::Theme,
 };
 use crossterm::event::{
@@ -354,6 +354,8 @@ struct State<'a> {
     elapsed: Duration,
     /// Exit code, once all the output has been read.
     ended: Option<u32>,
+    /// Ctrl+C was pressed: the exit code alone does not always tell.
+    interrupted: bool,
     message: Option<(Tone, String)>,
 }
 
@@ -409,7 +411,12 @@ fn draw(frame: &mut Frame, state: &State, theme: Theme) -> Zones {
     painter.split_line(areas.title, title, vec![piece(elapsed, theme.dim())]);
 
     painter.rule(areas.rule);
-    let hint = state.ended.and_then(t.exit_hint).map(str::to_owned);
+    let hint = state
+        .ended
+        .filter(|code| *code != 0)
+        .map(|code| if state.interrupted { INTERRUPTED } else { code })
+        .and_then(t.exit_hint)
+        .map(str::to_owned);
     let message = state
         .message
         .clone()
@@ -459,7 +466,7 @@ fn draw(frame: &mut Frame, state: &State, theme: Theme) -> Zones {
     if state.ended.is_some() {
         painter.buttons(rest, &state.buttons(), Some(0));
     } else {
-        let interrupt: [Piece; 2] = painter.shortcut("Ctrl+C", t.interrupt, false);
+        let interrupt = painter.shortcut("Ctrl+C", t.interrupt, false);
         let rest = painter.group(rest, interrupt, Target::Key(KeyCode::Char('c')));
         let history = format!("   {}+{}", t.shift, key_label(KeyCode::PageUp));
         let history = painter.shortcut(&history, t.history, false);
@@ -510,6 +517,7 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
         parser: vt100::Parser::new(dimensions.rows, dimensions.cols, HISTORY_LINES),
         elapsed: Duration::ZERO,
         ended: None,
+        interrupted: false,
         message: None,
     };
     let mut completed: Option<(u32, Instant)> = None;
@@ -603,6 +611,8 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
                             state.message = Some(save(&run.entry.name, &output));
                         }
                         _ if completed.is_none() => {
+                            state.interrupted |= key.code == KeyCode::Char('c')
+                                && key.modifiers.contains(KeyModifiers::CONTROL);
                             state.parser.set_scrollback(0);
                             let application = state.parser.screen().application_cursor();
                             writer.write_all(&key_bytes(key, application))?;

@@ -113,7 +113,7 @@ fn draw_header(painter: &mut Painter, app: &App, area: Rect) {
             focused,
         );
         if app.active_source() == source && !focused {
-            parts[1].style = theme.strong().add_modifier(Modifier::UNDERLINED);
+            parts[2].style = theme.strong().add_modifier(Modifier::UNDERLINED);
         }
         rest = painter.group(rest, parts, Target::Source(source));
         rest = shift(rest, gap);
