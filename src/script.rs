@@ -1,17 +1,36 @@
-use crate::{console, description, location::location_label, repository::Entry};
+use crate::{
+    description,
+    repository::Entry,
+    texts::{t, Problem},
+};
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shell {
+    Bash,
+    PowerShell,
+}
+
+/// The interpreter a file needs, if it is a script.
+pub fn shell(entry: &Entry) -> Option<Shell> {
+    if entry.directory {
+        return None;
+    }
+    let name = description::leaf(entry).to_ascii_lowercase();
+    if name.ends_with(".sh") {
+        Some(Shell::Bash)
+    } else if name.ends_with(".ps1") {
+        Some(Shell::PowerShell)
+    } else {
+        None
+    }
+}
+
 pub fn is_script(entry: &Entry) -> bool {
-    !entry.directory
-        && (description::leaf(entry)
-            .to_ascii_lowercase()
-            .ends_with(".sh")
-            || description::leaf(entry)
-                .to_ascii_lowercase()
-                .ends_with(".ps1"))
+    shell(entry).is_some()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,14 +58,17 @@ impl Interpreters {
             powershell: find_program(&paths, powershell),
         }
     }
+    pub fn path(&self, shell: Shell) -> Option<&Path> {
+        match shell {
+            Shell::Bash => self.bash.as_deref(),
+            Shell::PowerShell => self.powershell.as_deref(),
+        }
+    }
     pub fn supports(&self, entry: &Entry) -> bool {
-        let name = description::leaf(entry).to_ascii_lowercase();
-        !entry.directory
-            && ((name.ends_with(".sh") && self.bash.is_some())
-                || (name.ends_with(".ps1") && self.powershell.is_some()))
+        shell(entry).is_some_and(|shell| self.path(shell).is_some())
     }
 }
-pub fn find_program(paths: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
+fn find_program(paths: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
     for name in names {
         for path in paths {
             let candidate = path.join(name);
@@ -67,12 +89,7 @@ pub fn find_program(paths: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
     None
 }
 
-pub fn script_command(
-    interpreter: &Path,
-    script_path: &Path,
-    is_ps: bool,
-    windows: bool,
-) -> Command {
+fn script_command(interpreter: &Path, script_path: &Path, is_ps: bool, windows: bool) -> Command {
     let mut command = Command::new(interpreter);
     if is_ps {
         command.arg("-NoProfile");
@@ -86,79 +103,54 @@ pub fn script_command(
     command
 }
 
+/// The command that runs a script, with the private folder that holds it when it was downloaded.
 pub fn prepare_script(
     entry: &Entry,
     data: &[u8],
-) -> Result<(Command, Option<tempfile::TempDir>), String> {
-    let is_ps = description::leaf(entry)
-        .to_ascii_lowercase()
-        .ends_with(".ps1");
-    let local_path = entry.url.to_file_path().ok();
-    let temporary = if local_path.is_none() {
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("myeasytoolkit-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
+) -> Result<(Command, Option<tempfile::TempDir>), Problem> {
+    let shell = shell(entry).ok_or_else(|| t().invalid_path.problem())?;
+    let is_ps = shell == Shell::PowerShell;
+    let failed = |error: std::io::Error| (t().console_problem)(&error.to_string());
+    let (path, temporary) = match entry.url.to_file_path() {
+        Ok(path) => (path, None),
+        Err(()) => {
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("myeasytoolkit-");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
 
-            builder.permissions(std::fs::Permissions::from_mode(0o700));
+                builder.permissions(std::fs::Permissions::from_mode(0o700));
+            }
+            let dir = builder.tempdir().map_err(failed)?;
+            let path = dir
+                .path()
+                .join(if is_ps { "script.ps1" } else { "script.sh" });
+            // Close the file before launching PowerShell on Windows.
+            std::fs::write(&path, data).map_err(failed)?;
+            (path, Some(dir))
         }
-        let dir = builder.tempdir().map_err(|e| e.to_string())?;
-        let path = dir
-            .path()
-            .join(if is_ps { "script.ps1" } else { "script.sh" });
-        // Close the file before launching PowerShell on Windows.
-        std::fs::write(&path, data).map_err(|e| e.to_string())?;
-        Some((dir, path))
-    } else {
-        None
     };
-    let path = local_path
-        .as_deref()
-        .or_else(|| temporary.as_ref().map(|(_, path)| path.as_path()))
-        .ok_or_else(|| "Chemin du script indisponible.".to_owned())?;
     let interpreters = Interpreters::detect();
-    let interpreter = if is_ps {
-        interpreters.powershell
-    } else {
-        interpreters.bash
-    }
-    .ok_or_else(|| {
-        if is_ps {
-            "PowerShell est introuvable."
-        } else {
-            "Bash est introuvable."
-        }
-        .to_owned()
-    })?;
-    let command = script_command(&interpreter, path, is_ps, cfg!(windows));
-    Ok((command, temporary.map(|(dir, _)| dir)))
+    let interpreter = interpreters
+        .path(shell)
+        .ok_or_else(|| (t().shell_missing)(shell))?;
+    Ok((
+        script_command(interpreter, &path, is_ps, cfg!(windows)),
+        temporary,
+    ))
 }
 
+/// Run a script without the console; `Err` holds its exit code.
 #[cfg(test)]
-pub fn execute_script(entry: &Entry, data: &[u8]) -> Result<(), String> {
-    let (mut command, _temporary) = prepare_script(entry, data)?;
-    let status = command.status().map_err(|e| e.to_string())?;
+pub fn execute_script(entry: &Entry, data: &[u8]) -> Result<(), Option<i32>> {
+    let (mut command, _temporary) = prepare_script(entry, data).map_err(|_| None)?;
+    let status = command.status().map_err(|_| None)?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("code de sortie : {status}"))
+        Err(status.code())
     }
-}
-
-pub fn run_script(
-    entry: &Entry,
-    data: &[u8],
-    wait_for_user: bool,
-    pause_on_error: bool,
-) -> Result<(), String> {
-    let (command, _temporary) = prepare_script(entry, data)?;
-    console::run(
-        &location_label(&entry.url),
-        &command,
-        wait_for_user,
-        pause_on_error,
-    )
 }
 
 #[cfg(test)]

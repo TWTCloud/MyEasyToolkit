@@ -1,795 +1,757 @@
+//! Main screen. The list takes what the other zones leave: one row each, no frame.
 use crate::{
-    app::{App, Focus, Mode},
-    console,
-    location::{location_label, source_for, Source},
-    script::is_script,
+    app::{App, Focus, Row, Tone},
+    cells::{compact_location, truncate, width},
+    code::{tokens, Line, Reader, Token},
+    dialogs,
+    keys::{actions, keys, Command},
+    location::SOURCES,
+    mouse::Target,
+    paint::{key_label, piece, pieces_width, Painter, Piece},
+    script::{shell, Shell},
+    texts::t,
+    theme::Theme,
 };
+use crossterm::event::KeyCode;
 use ratatui::{
-    backend::Backend,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::Rect,
     style::{Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap},
-    Frame, Terminal,
+    Frame,
 };
-use std::io;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use std::time::Duration;
 
-pub struct UiAreas {
-    pub header: Rect,
-    pub sources: Rect,
-    pub location: Rect,
-    pub filter: Rect,
-    pub list: Rect,
-    pub description: Rect,
-    pub selection: Option<Rect>,
-    pub batch_bar: Rect,
-    pub footer: Rect,
-}
-impl UiAreas {
-    pub fn new(area: Rect) -> Self {
-        let parts = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(if area.height < 28 { 1 } else { 2 }),
-                Constraint::Length(if area.height < 28 { 1 } else { 2 }),
-                Constraint::Length(3),
-                Constraint::Length(1),
-                Constraint::Min(3),
-                Constraint::Length(if area.height >= 28 {
-                    7
-                } else if area.height >= 20 {
-                    5
-                } else if area.height >= 16 {
-                    4
-                } else if area.height >= 11 {
-                    3
-                } else {
-                    0
-                }),
-                Constraint::Length(2),
-                Constraint::Length(2),
-            ])
-            .split(area);
-        let (list, selection) = if parts[4].width >= 92 && parts[4].height >= 8 {
-            let columns = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Min(45),
-                    Constraint::Length(1),
-                    Constraint::Length(30),
-                ])
-                .split(parts[4]);
-            (columns[0], Some(columns[2]))
-        } else {
-            (parts[4], None)
-        };
-        Self {
-            header: parts[0],
-            sources: parts[1],
-            location: parts[2],
-            filter: parts[3],
-            list,
-            description: parts[5],
-            selection,
-            batch_bar: parts[6],
-            footer: parts[7],
-        }
-    }
+/// Below this width the list keeps the whole screen; Enter shows the same page in full.
+const PREVIEW_MIN_WIDTH: u16 = 100;
+/// A quick answer should not make the list blink.
+const LOADING_DELAY: Duration = Duration::from_millis(200);
+
+#[derive(Debug, Default)]
+struct Areas {
+    header: Rect,
+    path: Rect,
+    search: Rect,
+    rule: Rect,
+    list: Rect,
+    separator: Rect,
+    preview: Rect,
+    status: Rect,
+    actions: Rect,
 }
 
-// Keep the end of long locations visible without splitting UTF-8 characters.
-pub fn compact_location(text: &str, width: usize) -> String {
-    if UnicodeWidthStr::width(text) <= width {
-        return text.to_string();
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let available = width - 1;
-    let prefix_width = available / 3;
-    let suffix_width = available - prefix_width;
-    let mut prefix = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let w = UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + w > prefix_width {
-            break;
+impl Areas {
+    fn new(area: Rect) -> Self {
+        let mut top = area.y;
+        let mut bottom = area.bottom();
+        let row = |y| Rect::new(area.x, y, area.width, 1);
+        let mut areas = Self::default();
+        // Small windows give up the least useful rows first.
+        if area.height >= 2 {
+            bottom -= 1;
+            areas.actions = row(bottom);
         }
-        prefix.push(c);
-        used += w;
-    }
-    let mut suffix = Vec::new();
-    used = 0;
-    for c in text.chars().rev() {
-        let w = UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + w > suffix_width {
-            break;
+        if area.height >= 8 {
+            bottom -= 1;
+            areas.status = row(bottom);
         }
-        suffix.push(c);
-        used += w;
-    }
-    format!(
-        "{}…{}",
-        prefix,
-        suffix.into_iter().rev().collect::<String>()
-    )
-}
-pub fn wrap_description(text: &str, width: usize) -> Vec<String> {
-    if width == 0 {
-        return vec![];
-    }
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut line = String::new();
-        let mut used = 0;
-        for c in paragraph.chars() {
-            let w = UnicodeWidthChar::width(c).unwrap_or(0);
-            if used + w > width && !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-                used = 0;
-            }
-            if w <= width {
-                line.push(c);
-                used += w;
+        for (minimum, place) in [
+            (4, &mut areas.header),
+            (5, &mut areas.path),
+            (6, &mut areas.search),
+            (12, &mut areas.rule),
+        ] {
+            if area.height >= minimum {
+                *place = row(top);
+                top += 1;
             }
         }
-        lines.push(line);
-    }
-    lines
-}
-pub fn popup_area(area: Rect) -> Rect {
-    let width = area.width.saturating_sub(2).min(76);
-    let height = area.height.saturating_sub(2).min(8);
-    Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    )
-}
-pub fn batch_popup_area(area: Rect) -> Rect {
-    let width = area.width.saturating_sub(2).min(90);
-    let height = area.height.saturating_sub(2).min(18);
-    Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    )
-}
-pub fn dialog_buttons(
-    width: u16,
-    authentication: bool,
-) -> (&'static str, &'static str, &'static str) {
-    if width < 30 {
-        if authentication {
-            ("[OK]", "[Annul.]", " ")
-        } else {
-            ("[Oui]", "[Non]", " ")
+        areas.list = Rect::new(area.x, top, area.width, bottom.saturating_sub(top));
+        if area.width >= PREVIEW_MIN_WIDTH {
+            let preview = area.width * 9 / 20;
+            areas.list.width = area.width - preview - 1;
+            areas.separator = Rect::new(areas.list.right(), top, 1, areas.list.height);
+            areas.preview = Rect::new(
+                areas.separator.right() + 1,
+                top,
+                preview - 1,
+                areas.list.height,
+            );
         }
-    } else if authentication {
-        ("[Continuer]", "[Annuler]", "   ")
-    } else {
-        ("[Exécuter]", "[Annuler]", "   ")
+        areas
     }
-}
-
-pub fn source_layout(area: Rect) -> (&'static str, [&'static str; 3], &'static str, [Rect; 3]) {
-    let prefix = if area.width >= 54 {
-        " Choisir une source : "
-    } else {
-        " "
-    };
-    let labels = if area.width < 28 {
-        ["[1 L]", "[2 H]", "[3 G]"]
-    } else if area.width < 32 {
-        ["[1 Local]", "[2 HTTP]", "[3 Git]"]
-    } else {
-        ["[1 Local]", "[2 HTTP]", "[3 GitHub]"]
-    };
-    let gap = if area.width < 32 { " " } else { "  " };
-    let mut x = area.x.saturating_add(UnicodeWidthStr::width(prefix) as u16);
-    let mut bounds = [Rect::default(); 3];
-    for (index, label) in labels.iter().enumerate() {
-        let width = (UnicodeWidthStr::width(*label) as u16).min(area.right().saturating_sub(x));
-        bounds[index] = Rect::new(x.min(area.right()), area.y, width, area.height.min(1));
-        x = x.saturating_add(
-            UnicodeWidthStr::width(*label) as u16 + UnicodeWidthStr::width(gap) as u16,
-        );
-    }
-    (prefix, labels, gap, bounds)
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let areas = UiAreas::new(frame.area());
-    let accent = Style::default().add_modifier(Modifier::BOLD);
-    let focused = |selected: bool| {
-        if selected {
-            accent.add_modifier(Modifier::REVERSED)
-        } else {
-            accent
-        }
-    };
-    let heading = " MyEasyToolkit  /  vos scripts en un seul endroit";
-    let mut header = vec![Span::styled(" MyEasyToolkit", accent)];
-    if areas.header.width >= 50 {
-        header.push(Span::raw("  /  vos scripts en un seul endroit"));
+    let areas = Areas::new(frame.area());
+    let mut painter = Painter::new(frame, app.theme);
+    draw_header(&mut painter, app, areas.header);
+    draw_path(&mut painter, app, areas.path);
+    draw_search(&mut painter, app, areas.search);
+    draw_rules(&mut painter, &areas);
+    draw_list(&mut painter, app, areas.list);
+    draw_preview(&mut painter, app, areas.preview);
+    draw_status(&mut painter, app, &areas);
+    draw_actions(&mut painter, app, areas.actions);
+    dialogs::draw(&mut painter, app);
+    painter.underline_hovered(app.hover);
+    app.zones = painter.zones;
+}
+
+fn draw_header(painter: &mut Painter, app: &App, area: Rect) {
+    let theme = painter.theme;
+    let t = t();
+    let mut brand = vec![piece(" ", Style::new())];
+    if area.width >= 50 {
+        brand.push(piece("MyEasyToolkit    ", theme.accent()));
     }
-    if areas.header.width >= 72 {
-        let version = format!("v{}  ", env!("CARGO_PKG_VERSION"));
-        let gap = usize::from(areas.header.width).saturating_sub(
-            UnicodeWidthStr::width(heading) + UnicodeWidthStr::width(version.as_str()),
+    let gap = if area.width >= 32 { 3 } else { 1 };
+    let mut rest = painter.line(area, brand);
+    for (index, source) in SOURCES.into_iter().enumerate() {
+        let focused = app.focus == Focus::Sources && app.focus_index == index;
+        let mut parts = painter.shortcut(
+            &key_label(keys(Command::Source(source))[0]),
+            (t.source)(source),
+            focused,
         );
-        header.push(Span::raw(" ".repeat(gap)));
-        header.push(Span::styled(version, Style::default()));
+        if app.active_source() == source && !focused {
+            parts[1].style = theme.strong().add_modifier(Modifier::UNDERLINED);
+        }
+        rest = painter.group(rest, parts, Target::Source(source));
+        rest = shift(rest, gap);
     }
-    frame.render_widget(Paragraph::new(Line::from(header)), areas.header);
-    let active = if matches!(app.mode, Mode::Url) {
-        app.input_source
-    } else {
-        app.current.as_ref().map_or(Source::Local, source_for)
+    let version = piece(concat!("v", env!("CARGO_PKG_VERSION"), " "), theme.dim());
+    painter.split_line(rest, Vec::new(), vec![version]);
+}
+
+/// What remains of a row after `cells` empty cells.
+fn shift(area: Rect, cells: u16) -> Rect {
+    let cells = cells.min(area.width);
+    Rect::new(area.x + cells, area.y, area.width - cells, area.height)
+}
+
+fn draw_path(painter: &mut Painter, app: &App, area: Rect) {
+    let theme = painter.theme;
+    let crumbs = app.crumbs();
+    let Some(last) = crumbs.len().checked_sub(1) else {
+        return;
     };
-    let source_style = |source| {
-        if matches!(app.mode, Mode::Browsing)
-            && app.focus == Focus::Sources
-            && app.source_cursor == source
-        {
-            // Reverse video remains visible in terminals that disable color.
-            Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
-        } else if active == source {
-            Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+    let focus = (app.focus == Focus::Path).then(|| app.focus_index.min(last));
+    let separator = theme.crumb_separator();
+    let available = usize::from(area.width).saturating_sub(2);
+    // Keep the first segment and as many of the last ones as possible.
+    let cost = |index: usize| width(separator) + width(&crumbs[index].label);
+    let mut used = width(&crumbs[0].label);
+    let mut start = crumbs.len();
+    while start > 1 && used + cost(start - 1) + width(separator) < available {
+        start -= 1;
+        used += cost(start);
+    }
+    if start == 2 && used + cost(1) <= available {
+        start = 1;
+    }
+    if let Some(focused) = focus.filter(|index| (1..start).contains(index)) {
+        start = focused;
+    }
+    let mut pieces = vec![piece(" ", Style::new())];
+    let mut push = |index: usize, room: usize| {
+        let style = if focus == Some(index) {
+            theme.focused()
+        } else if index == last {
+            theme.strong()
         } else {
-            Style::default()
-        }
-    };
-    let (prefix, labels, gap, _) = source_layout(areas.sources);
-    let sources = Line::from(vec![
-        Span::raw(prefix),
-        Span::styled(labels[0], source_style(Source::Local)),
-        Span::raw(gap),
-        Span::styled(labels[1], source_style(Source::Http)),
-        Span::raw(gap),
-        Span::styled(labels[2], source_style(Source::Github)),
-    ]);
-    frame.render_widget(Paragraph::new(sources), areas.sources);
-    let editing = matches!(app.mode, Mode::Url);
-    let title = if editing {
-        if app.input_source == Source::Github {
-            " Dépôt GitHub public · Entrée pour ouvrir "
-        } else {
-            " Adresse HTTP · Entrée pour ouvrir "
-        }
-    } else if app
-        .current
-        .as_ref()
-        .is_some_and(|url| source_for(url) != Source::Local)
-    {
-        " Emplacement · Entrée ou clic pour modifier "
-    } else {
-        " Emplacement actuel "
-    };
-    frame.render_widget(
-        Block::default()
-            .title(title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(if editing {
-                accent
-            } else if matches!(app.mode, Mode::Browsing) && app.focus == Focus::Location {
-                focused(true)
-            } else {
-                Style::default()
-            }),
-        areas.location,
-    );
-    if areas.location.width > 2 && areas.location.height > 2 {
-        let field = Rect::new(
-            areas.location.x + 1,
-            areas.location.y + 1,
-            areas.location.width - 2,
-            1,
+            Style::new()
+        };
+        pieces.push(
+            piece(compact_location(&crumbs[index].label, room), style)
+                .on(Target::Crumb(crumbs[index].url.clone())),
         );
-        if editing {
-            let (text, caret) = app.input.visible(field.width as usize, false);
-            let padding =
-                usize::from(field.width).saturating_sub(UnicodeWidthStr::width(text.as_str()));
-            frame.render_widget(
-                Paragraph::new(format!("{text}{}", " ".repeat(padding)))
-                    .style(Style::default().add_modifier(Modifier::UNDERLINED)),
-                field,
-            );
-            if app.auth_focus == 0 {
-                frame.set_cursor_position((field.x + caret as u16, field.y));
+        if index != last {
+            pieces.push(piece(separator, theme.dim()));
+            if index == 0 && start > 1 && start <= last {
+                pieces.push(piece("…", theme.dim()));
+                pieces.push(piece(separator, theme.dim()));
             }
-        } else {
-            let text = app
-                .current
-                .as_ref()
-                .map_or_else(|| "Choisissez une source".to_string(), location_label);
-            frame.render_widget(
-                Paragraph::new(compact_location(&text, field.width as usize)),
-                field,
-            );
+        }
+    };
+    if start > last && last > 0 {
+        // Not even the current folder fits beside the first segment.
+        push(last, available);
+    } else {
+        push(0, available);
+        for index in start.max(1)..=last {
+            push(index, available);
         }
     }
-    let filter = if app.show_all {
-        " [t Filtre]  Tous les fichiers"
-    } else {
-        " [t Filtre]  Compatibles"
-    };
-    frame.render_widget(
-        Paragraph::new(filter).style(focused(
-            matches!(app.mode, Mode::Browsing) && app.focus == Focus::Filter,
-        )),
-        areas.filter,
-    );
-    let items: Vec<ListItem> = app
-        .entries
+    painter.line(area, pieces);
+}
+
+fn draw_search(painter: &mut Painter, app: &App, area: Rect) {
+    if area.is_empty() {
+        return;
+    }
+    let theme = painter.theme;
+    let t = t();
+    let total = app
+        .rows
         .iter()
-        .map(|entry| {
-            let kind = match (app.icons, entry.directory, is_script(entry)) {
-                (true, true, _) => "📁  ",
-                (true, false, true) => "📜  ",
-                (true, false, false) => "📄  ",
-                (false, true, _) => "[D] ",
-                (false, false, true) => "[S] ",
-                _ => "[F] ",
-            };
-            let selection = if is_script(entry) {
-                app.selected_scripts
-                    .iter()
-                    .position(|item| item.url == entry.url)
-                    .map_or_else(|| " [  ] ".to_string(), |i| format!(" [{:>2}] ", i + 1))
-            } else {
-                "      ".to_string()
-            };
-            let mut spans = vec![
-                Span::styled(selection, Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(
-                    kind,
-                    if entry.directory {
-                        Style::default().add_modifier(Modifier::BOLD)
+        .filter(|row| matches!(row, Row::Entry(_)))
+        .count();
+    let searching = !app.query.text.is_empty();
+    let counter = if app.current.is_none() {
+        String::new()
+    } else if searching {
+        (t.search_count)(total)
+    } else {
+        let before = usize::from(app.rows.first() == Some(&Row::Parent));
+        match (app.cursor + 1).checked_sub(before) {
+            Some(position) if position > 0 && total > 0 => format!("{position}/{total}"),
+            _ => total.to_string(),
+        }
+    };
+    let counter_width = (width(&counter) + 2) as u16;
+    if area.width > counter_width + 12 {
+        let place = Rect::new(area.right() - counter_width, area.y, counter_width, 1);
+        painter.line(place, vec![piece(format!(" {counter} "), theme.dim())]);
+    }
+    let key = key_label(keys(Command::Search)[0]);
+    painter.line(
+        area,
+        vec![
+            piece(" ", Style::new()),
+            piece(key, theme.accent()).on(Target::Search),
+        ],
+    );
+    let field = Rect::new(
+        area.x + 3,
+        area.y,
+        area.width.saturating_sub(3 + counter_width),
+        1,
+    )
+    .intersection(area);
+    if field.is_empty() {
+        return;
+    }
+    let focused = app.focus == Focus::Search && app.overlays.is_empty();
+    let (text, caret) = app.query.visible(field.width.into(), false);
+    if searching {
+        painter.line(field, vec![piece(text, theme.strong())]);
+    } else {
+        let placeholder = truncate(&(t.search_placeholder)(total), field.width.into());
+        painter.line(field, vec![piece(placeholder, theme.dim())]);
+    }
+    if focused {
+        painter.fill(field, Style::new().add_modifier(Modifier::UNDERLINED));
+        painter
+            .frame
+            .set_cursor_position((field.x + caret as u16, field.y));
+    }
+    painter.zones.add(field, Target::Search);
+}
+
+fn draw_rules(painter: &mut Painter, areas: &Areas) {
+    let theme = painter.theme;
+    painter.rule(areas.rule);
+    if areas.separator.is_empty() {
+        return;
+    }
+    if !areas.rule.is_empty() {
+        let junction = Rect::new(areas.separator.x, areas.rule.y, 1, 1);
+        painter.line(junction, vec![piece(theme.junction(), theme.dim())]);
+    }
+    for y in areas.separator.y..areas.separator.bottom() {
+        painter.line(
+            Rect::new(areas.separator.x, y, 1, 1),
+            vec![piece(theme.border().vertical_left, theme.dim())],
+        );
+    }
+}
+
+/// Width of the check box: ` [ ]`, ` [1]`, `[12]`.
+const CHECK_WIDTH: u16 = 4;
+
+fn check_mark(order: Option<usize>) -> String {
+    match order {
+        None => " [ ]".into(),
+        Some(order @ ..10) => format!(" [{order}]"),
+        Some(order @ ..100) => format!("[{order}]"),
+        Some(order) => format!("{order:>4}"),
+    }
+}
+
+fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
+    app.page = usize::from(area.height).max(1);
+    if area.is_empty() {
+        return;
+    }
+    if let Some(loading) = &app.loading {
+        if loading.started.elapsed() >= LOADING_DELAY && app.overlays.is_empty() {
+            let line = loading_line(painter.theme, app);
+            let place = Rect::new(area.x + 1, area.y, area.width.saturating_sub(1), 1);
+            painter.line(place, line);
+            return;
+        }
+    }
+    if app.rows.iter().all(|row| *row == Row::Parent) && app.current.is_some() {
+        draw_empty_list(painter, app, area);
+    }
+    let overflow = app.rows.len() > app.page;
+    app.offset = app
+        .offset
+        .min(app.cursor)
+        .max((app.cursor + 1).saturating_sub(app.page))
+        .min(app.rows.len().saturating_sub(app.page));
+    let row_width = area.width.saturating_sub(if overflow { 2 } else { 1 });
+    let theme = painter.theme;
+    let prefix = usize::from(CHECK_WIDTH) + 1 + theme.glyph_width() + 1;
+    let room = usize::from(row_width).saturating_sub(prefix);
+    let has_summaries = row_width >= 55
+        && app
+            .rows
+            .iter()
+            .any(|row| matches!(row, Row::Entry(i) if app.summary(&app.entries[*i]).is_some()));
+    let name_width = if has_summaries {
+        app.rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Entry(index) => Some(width(&app.entries[*index].name) + 1),
+                Row::Parent => None,
+            })
+            .max()
+            .unwrap_or(0)
+            .min(room * 2 / 5)
+    } else {
+        room
+    };
+    let active = matches!(app.focus, Focus::List | Focus::Search);
+    for (line, index) in (app.offset..app.rows.len()).take(app.page).enumerate() {
+        let place = Rect::new(area.x, area.y + line as u16, row_width, 1);
+        let highlighted = index == app.cursor;
+        let highlight = if active {
+            theme.focused()
+        } else {
+            theme.strong().add_modifier(Modifier::UNDERLINED)
+        };
+        // A single style on the highlighted row: colors reversed one by one are unreadable.
+        let style = |normal: Style| if highlighted { highlight } else { normal };
+        let mut pieces = Vec::new();
+        let mut check = None;
+        match app.rows[index] {
+            Row::Parent => {
+                pieces.push(piece(
+                    " ".repeat(prefix - 1 - theme.glyph_width()),
+                    style(Style::new()),
+                ));
+                pieces.push(piece(theme.parent_glyph(), style(theme.folder())));
+                pieces.push(piece(" ..", style(theme.folder())));
+                pieces.push(piece(
+                    format!("   {}", t().parent_folder),
+                    style(theme.dim()),
+                ));
+            }
+            Row::Entry(entry_index) => {
+                let entry = &app.entries[entry_index];
+                let order = app.selection.iter().position(|item| item.url == entry.url);
+                let kind = shell(entry);
+                let mark = if kind.is_some() {
+                    check = Some(Target::Check(index));
+                    check_mark(order.map(|order| order + 1))
+                } else {
+                    " ".repeat(CHECK_WIDTH.into())
+                };
+                let mark_style = match order {
+                    Some(_) => theme.checked(),
+                    None => theme.dim(),
+                };
+                pieces.push(piece(mark, style(mark_style)));
+                pieces.push(piece(" ", style(Style::new())));
+                let (glyph, glyph_style, name_style) = if entry.directory {
+                    (theme.folder_glyph(), theme.folder(), theme.folder())
+                } else if kind.is_some() {
+                    let name_style = if order.is_some() {
+                        theme.checked()
                     } else {
-                        Style::default()
-                    },
-                ),
-                Span::raw(&entry.name),
-            ];
-            if areas.list.width >= 55 {
-                if let Some(Ok(text)) = app.description(entry) {
-                    if let Some(summary) = text.lines().find(|line| !line.trim().is_empty()) {
-                        let used = UnicodeWidthStr::width(entry.name.as_str()) + 12;
-                        let column = (usize::from(areas.list.width) * 2 / 5).max(28);
-                        if used < column {
-                            spans.push(Span::raw(" ".repeat(column - used)));
-                            spans.push(Span::styled(
-                                compact_location(
-                                    summary,
-                                    usize::from(areas.list.width).saturating_sub(column + 3),
-                                ),
-                                Style::default(),
-                            ));
-                        }
+                        Style::new()
+                    };
+                    (theme.file_glyph(kind), theme.script(), name_style)
+                } else {
+                    (theme.file_glyph(None), theme.dim(), theme.dim())
+                };
+                pieces.push(piece(glyph, style(glyph_style)));
+                pieces.push(piece(" ", style(Style::new())));
+                let mut name = entry.name.trim_end_matches('/').to_owned();
+                if entry.directory {
+                    name.push('/');
+                }
+                let name = truncate(&name, name_width);
+                let used = width(&name);
+                if highlighted {
+                    pieces.push(piece(name, highlight));
+                } else {
+                    pieces.extend(matched_name(&name, &app.query.text, name_style, theme));
+                }
+                if has_summaries {
+                    if let Some(summary) = app.summary(entry) {
+                        pieces.push(piece(
+                            " ".repeat(name_width - used + 2),
+                            style(Style::new()),
+                        ));
+                        pieces.push(piece(
+                            truncate(summary, room.saturating_sub(name_width + 2)),
+                            style(theme.dim()),
+                        ));
                     }
                 }
             }
-            ListItem::new(Line::from(spans))
-        })
-        .collect();
-    let list_title = if areas.list.width < 55 {
-        format!(" Contenu · {} ", app.entries.len())
-    } else {
-        format!(
-            " Contenu · {} élément(s) · {} dossier · {} script ",
-            app.entries.len(),
-            if app.icons { "📁" } else { "[D]" },
-            if app.icons { "📜" } else { "[S]" }
-        )
-    };
-    let list = List::new(items)
-        .block(
-            Block::default()
-                .title(list_title)
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(if app.focus == Focus::Contents {
-                    accent
-                } else {
-                    Style::default()
-                }),
-        )
-        .highlight_style(if app.focus == Focus::Contents {
-            Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
-        } else {
-            Style::default()
-        })
-        .highlight_symbol(if app.focus == Focus::Contents {
-            "›"
-        } else {
-            " "
-        });
-    frame.render_stateful_widget(list, areas.list, &mut app.state);
-    let description_title = if areas.description.width >= 44 {
-        " Description · Pg↑/Pg↓ · [↑] [↓] "
-    } else {
-        " Description [↑] [↓] "
-    };
-    frame.render_widget(
-        Block::default()
-            .title(description_title)
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default()),
-        areas.description,
-    );
-    if areas.description.width > 2 && areas.description.height > 2 {
-        let inner = Rect::new(
-            areas.description.x + 1,
-            areas.description.y + 1,
-            areas.description.width - 2,
-            areas.description.height - 2,
-        );
-        let lines = wrap_description(&app.description_text(), usize::from(inner.width));
-        app.description_scroll = app
-            .description_scroll
-            .min(lines.len().saturating_sub(usize::from(inner.height)));
-        frame.render_widget(
-            Paragraph::new(
-                lines
-                    .into_iter()
-                    .skip(app.description_scroll)
-                    .take(usize::from(inner.height))
-                    .map(Line::raw)
-                    .collect::<Vec<_>>(),
-            ),
-            inner,
-        );
-    }
-    if let Some(panel) = areas.selection {
-        frame.render_widget(
-            Block::default()
-                .title(format!(" Sélection · {} ", app.selected_scripts.len()))
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default()),
-            panel,
-        );
-        if panel.width > 4 && panel.height > 3 {
-            let inner = Rect::new(panel.x + 2, panel.y + 1, panel.width - 4, panel.height - 2);
-            let detail_height = if inner.height >= 9 { 4 } else { 0 };
-            let queue_height = inner.height.saturating_sub(detail_height);
-            let mut lines = Vec::new();
-            if app.selected_scripts.is_empty() {
-                lines.push(Line::styled(
-                    "Aucun script choisi",
-                    Style::default().add_modifier(Modifier::BOLD),
-                ));
-                lines.push(Line::raw(""));
-                lines.push(Line::raw("Cochez un script ou"));
-                lines.push(Line::raw("utilisez Espace."));
-            } else {
-                let capacity = usize::from(queue_height);
-                let shown = if app.selected_scripts.len() > capacity {
-                    capacity.saturating_sub(1)
-                } else {
-                    capacity
-                };
-                for (index, entry) in app.selected_scripts.iter().take(shown).enumerate() {
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            format!("{:>2}  ", index + 1),
-                            Style::default().add_modifier(Modifier::BOLD),
-                        ),
-                        Span::raw(entry.name.as_str()),
-                    ]));
-                }
-                if shown < app.selected_scripts.len() {
-                    lines.push(Line::styled(
-                        format!("+ {} autre(s) · Lancer", app.selected_scripts.len() - shown),
-                        Style::default(),
-                    ));
-                }
-            }
-            frame.render_widget(
-                Paragraph::new(lines),
-                Rect::new(inner.x, inner.y, inner.width, queue_height),
-            );
-            if detail_height > 0 {
-                let entry = app
-                    .state
-                    .selected()
-                    .and_then(|index| app.entries.get(index));
-                let mut details = vec![Line::styled(
-                    "Élément actif",
-                    Style::default().add_modifier(Modifier::BOLD),
-                )];
-                if let Some(entry) = entry {
-                    details.push(Line::raw(entry.name.as_str()));
-                    details.push(Line::raw(if entry.directory {
-                        "Dossier · Entrée : ouvrir"
-                    } else if is_script(entry) {
-                        "Script · Entrée : ouvrir"
-                    } else {
-                        "Fichier non pris en charge"
-                    }));
-                } else {
-                    details.push(Line::raw("Aucun élément"));
-                }
-                frame.render_widget(
-                    Paragraph::new(details),
-                    Rect::new(inner.x, inner.bottom() - 3, inner.width, 3),
-                );
-            }
+        }
+        if highlighted {
+            let rest = usize::from(row_width).saturating_sub(pieces_width(&pieces));
+            pieces.push(piece(" ".repeat(rest), highlight));
+        }
+        painter.line(place, pieces);
+        painter.zones.add(place, Target::Row(index));
+        if let Some(target) = check {
+            let box_area = Rect::new(place.x, place.y, CHECK_WIDTH, 1).intersection(place);
+            painter.zones.add(box_area, target);
         }
     }
-    if app.entries.is_empty()
-        && app.current.is_some()
-        && areas.list.width > 2
-        && areas.list.height > 2
-    {
-        frame.render_widget(
-            Paragraph::new("Aucun fichier ni dossier trouvé.").style(Style::default()),
-            Rect::new(areas.list.x + 1, areas.list.y + 1, areas.list.width - 2, 1),
-        );
+    if overflow {
+        draw_scrollbar(painter, app, area);
     }
-    let compact = areas.batch_bar.width < 38;
-    let batch_line = Line::from(vec![
-        Span::raw(" "),
-        Span::styled(
-            if compact { "[Lancer]" } else { "[Lancer x]" },
-            focused(app.focus == Focus::Controls && app.control_focus == 0),
-        ),
-        Span::raw(" "),
-        Span::styled(
-            if compact { "[Vider]" } else { "[Vider c]" },
-            focused(app.focus == Focus::Controls && app.control_focus == 1),
-        ),
-        Span::raw(format!(
-            "  {} script(s) en attente",
-            app.selected_scripts.len()
-        )),
-    ]);
-    let stop_line = Line::from(vec![
-        Span::raw(" "),
-        Span::styled(
-            format!(
-                "[{}] Arrêter si erreur (e)",
-                if app.stop_on_error { "x" } else { " " }
-            ),
-            focused(app.focus == Focus::Controls && app.control_focus == 2),
-        ),
-    ]);
-    frame.render_widget(Paragraph::new(vec![batch_line, stop_line]), areas.batch_bar);
-    let actions = if editing {
-        let compact = areas.footer.width < 20;
-        Line::from(vec![
-            Span::raw(" "),
-            Span::styled(
-                if compact { "[OK]" } else { "[Ouvrir]" },
-                focused(app.auth_focus == 1),
-            ),
-            Span::raw(if compact { " " } else { "  " }),
-            Span::styled("[Annuler]", focused(app.auth_focus == 2)),
-        ])
-    } else {
-        let compact = areas.footer.width < 34;
-        Line::from(vec![
-            Span::raw(" "),
-            Span::styled(
-                "[Retour]",
-                focused(app.focus == Focus::Controls && app.control_focus == 3),
-            ),
-            Span::raw(if compact { " " } else { "  " }),
-            Span::styled(
-                if compact { "[Maj]" } else { "[Actualiser]" },
-                focused(app.focus == Focus::Controls && app.control_focus == 4),
-            ),
-            Span::raw(if compact { " " } else { "  " }),
-            Span::styled(
-                if areas.footer.width < 26 {
-                    "[Quit]"
-                } else {
-                    "[Quitter]"
-                },
-                focused(app.focus == Focus::Controls && app.control_focus == 5),
-            ),
-        ])
-    };
-    let hint = if editing {
-        if app.message.is_empty() {
-            "Entrée : ouvrir · Tab : boutons · ←/→ : curseur"
-        } else {
-            app.message.as_str()
-        }
-    } else if app.focus == Focus::Controls {
-        "←/→ : action · Entrée : valider · ↑ : fichiers"
-    } else if app.focus == Focus::Filter {
-        "Entrée : changer le filtre · ↓ : fichiers"
-    } else if app.focus == Focus::Location {
-        "Entrée : modifier l’adresse · ↓ : filtre"
-    } else if app.focus == Focus::Sources {
-        if areas.footer.width < 38 {
-            "←/→ source · Entrée · ↓"
-        } else {
-            "←/→ : source  ·  Entrée : choisir  ·  ↓ : fichiers"
-        }
-    } else if areas.footer.width < 38 {
-        "↑ en haut : sources · Espace"
-    } else if areas.footer.width < 72 {
-        "↑ en haut : sources · Espace : choisir"
-    } else {
-        "↑/↓ : fichiers · Espace : choisir · Entrée : ouvrir · i : icônes"
-    };
-    frame.render_widget(
-        Paragraph::new(vec![
-            actions,
-            Line::styled(
-                hint,
-                if editing && !app.message.is_empty() {
-                    Style::default().add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                },
-            ),
-        ]),
-        areas.footer,
-    );
+}
 
-    let input_prompt = match &app.mode {
-        Mode::Username(_) => Some((" Connexion au dépôt ", "Identifiant", false)),
-        Mode::Password(_, _) => Some((" Connexion au dépôt ", "Mot de passe", true)),
-        _ => None,
-    };
-    if matches!(app.mode, Mode::ConfirmBatch) {
-        let popup = batch_popup_area(frame.area());
-        frame.render_widget(Clear, popup);
-        frame.render_widget(
-            Block::default()
-                .title(" Confirmer la sélection ")
-                .borders(Borders::ALL)
-                .border_style(accent),
-            popup,
-        );
-        if popup.width > 4 && popup.height >= 6 {
-            let width = popup.width - 4;
-            let visible = usize::from(popup.height.saturating_sub(5));
-            let max_scroll = app.selected_scripts.len().saturating_sub(visible);
-            app.batch_scroll = app.batch_scroll.min(max_scroll);
-            let lines: Vec<Line> = app
-                .selected_scripts
-                .iter()
-                .enumerate()
-                .skip(app.batch_scroll)
-                .take(visible)
-                .map(|(i, entry)| {
-                    Line::raw(format!(
-                        "{}. {} · {}",
-                        i + 1,
-                        entry.name,
-                        location_label(&entry.url)
-                    ))
-                })
-                .collect();
-            frame.render_widget(
-                Paragraph::new(lines),
-                Rect::new(popup.x + 2, popup.y + 1, width, visible as u16),
-            );
-            frame.render_widget(
-                Paragraph::new(format!(
-                    "[{}] Arrêter si erreur (e)",
-                    if app.stop_on_error { "x" } else { " " }
-                ))
-                .style(focused(app.dialog_focus == 2)),
-                Rect::new(popup.x + 2, popup.bottom() - 4, width, 1),
-            );
-            let (primary, cancel, _) = dialog_buttons(popup.width, false);
-            let gap = " ";
-            frame.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(primary, focused(app.dialog_focus == 0)),
-                    Span::raw(gap),
-                    Span::styled(cancel, focused(app.dialog_focus == 1)),
-                    Span::raw("  ←/→ choix · Entrée · ↑/↓ liste"),
-                ])),
-                Rect::new(popup.x + 2, popup.bottom() - 2, width, 1),
-            );
-        }
-    } else if let Some((title, label, secret)) = input_prompt {
-        let popup = popup_area(frame.area());
-        frame.render_widget(Clear, popup);
-        frame.render_widget(
-            Block::default()
-                .title(title)
-                .borders(Borders::ALL)
-                .border_style(accent),
-            popup,
-        );
-        let inner_width = popup.width.saturating_sub(4);
-        if popup.height >= 4 && inner_width > 0 {
-            let x = popup.x + 2;
-            let y = popup.y + 1;
-            frame.render_widget(
-                Paragraph::new(label).style(Style::default().add_modifier(Modifier::BOLD)),
-                Rect::new(x, y, inner_width, 1),
-            );
-            let (text, caret) = app.input.visible(inner_width as usize, secret);
-            let padding =
-                usize::from(inner_width).saturating_sub(UnicodeWidthStr::width(text.as_str()));
-            frame.render_widget(
-                Paragraph::new(format!("{text}{}", " ".repeat(padding)))
-                    .style(Style::default().add_modifier(Modifier::UNDERLINED)),
-                Rect::new(x, y + 1, inner_width, 1),
-            );
-            if app.auth_focus == 0 {
-                frame.set_cursor_position((x + caret as u16, y + 1));
-            }
-            if popup.height >= 6 {
-                let (primary, cancel, gap) = dialog_buttons(popup.width, true);
-                frame.render_widget(
-                    Paragraph::new(Line::from(vec![
-                        Span::styled(primary, focused(app.auth_focus == 1)),
-                        Span::raw(gap),
-                        Span::styled(cancel, focused(app.auth_focus == 2)),
-                        Span::raw("  Tab : choix"),
-                    ])),
-                    Rect::new(x, y + 3, inner_width, 1),
-                );
-            }
-        }
+fn draw_empty_list(painter: &mut Painter, app: &App, area: Rect) {
+    let t = t();
+    let (message, advice) = if !app.query.text.is_empty() {
+        ((t.no_match)(app.query.text.trim()), t.no_match_advice)
+    } else if app.hidden != Default::default() {
+        (t.nothing_compatible.to_owned(), t.nothing_compatible_advice)
     } else {
-        let prompt = match &app.mode {
-            Mode::Confirm(entry) => Some((
-                " Confirmer l’exécution ",
-                format!("{}\n\nExécuter ce script ?", location_label(&entry.url)),
-            )),
-            Mode::Message => Some((" Information ", app.message.clone())),
-            _ => None,
-        };
-        if let Some((title, text)) = prompt {
-            let popup = popup_area(frame.area());
-            frame.render_widget(Clear, popup);
-            frame.render_widget(
-                Paragraph::new(text).wrap(Wrap { trim: false }).block(
-                    Block::default()
-                        .title(title)
-                        .borders(Borders::ALL)
-                        .border_style(accent),
-                ),
-                popup,
-            );
-            if matches!(app.mode, Mode::Message) && popup.width > 4 && popup.height >= 5 {
-                frame.render_widget(
-                    Paragraph::new("[Fermer]").style(focused(true)),
-                    Rect::new(popup.x + 2, popup.bottom() - 2, popup.width - 4, 1),
-                );
-            }
-            if matches!(app.mode, Mode::Confirm(_)) && popup.width > 4 && popup.height >= 5 {
-                let (primary, cancel, gap) = dialog_buttons(popup.width, false);
-                frame.render_widget(
-                    Paragraph::new(Line::from(vec![
-                        Span::styled(primary, focused(app.dialog_focus == 0)),
-                        Span::raw(gap),
-                        Span::styled(cancel, focused(app.dialog_focus == 1)),
-                        Span::raw("   ←/→ : choisir · Entrée"),
-                    ])),
-                    Rect::new(popup.x + 2, popup.bottom() - 2, popup.width - 4, 1),
-                );
-            }
+        (t.empty_folder.to_owned(), "")
+    };
+    let theme = painter.theme;
+    let start = area.y + app.rows.len() as u16 + 1;
+    for (line, (text, style)) in [(message, Style::new()), (advice.to_owned(), theme.dim())]
+        .into_iter()
+        .enumerate()
+    {
+        let y = start + line as u16;
+        if y < area.bottom() {
+            let place = Rect::new(area.x + 1, y, area.width.saturating_sub(1), 1);
+            painter.line(place, vec![piece(text, style)]);
         }
     }
 }
 
-// Returning from script execution switches back to an empty alternate screen.
-// Reset Ratatui's previous frame as well, otherwise it only paints changed cells.
-pub fn draw_app<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> io::Result<()> {
-    if app.screen_needs_redraw {
-        console::clear_screen(terminal)?;
-        app.screen_needs_redraw = false;
+/// Underline what matched the search, when letter case does not shift the positions.
+fn matched_name(name: &str, query: &str, style: Style, theme: Theme) -> Vec<Piece> {
+    let lower = name.to_lowercase();
+    let mut marks = vec![false; name.len()];
+    if lower.len() == name.len() {
+        for term in query.to_lowercase().split_whitespace() {
+            if let Some(start) = lower.find(term) {
+                marks[start..start + term.len()].fill(true);
+            }
+        }
     }
-    app.update_descriptions();
-    terminal
-        .draw(|frame| draw(frame, app))
-        .map_err(console::backend_error)?;
-    Ok(())
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut previous = None;
+    for (index, c) in name.char_indices() {
+        if previous != Some(marks[index]) {
+            let style = if marks[index] { theme.matched() } else { style };
+            pieces.push(piece("", style));
+            previous = Some(marks[index]);
+        }
+        pieces.last_mut().expect("a piece was pushed").text.push(c);
+    }
+    pieces
+}
+
+fn draw_scrollbar(painter: &mut Painter, app: &App, area: Rect) {
+    let theme = painter.theme;
+    let column = Rect::new(area.right() - 1, area.y, 1, area.height);
+    let height = usize::from(area.height);
+    let thumb = (height * height / app.rows.len()).max(1);
+    let last_offset = app.rows.len() - app.page;
+    let start = app.offset * (height - thumb) / last_offset.max(1);
+    for line in start..start + thumb {
+        let place = Rect::new(column.x, column.y + line as u16, 1, 1);
+        painter.line(place, vec![piece(theme.scroll_thumb(), theme.accent())]);
+    }
+    painter.zones.add(column, Target::Scrollbar);
+}
+
+pub fn loading_line(theme: Theme, app: &App) -> Vec<Piece> {
+    let (Some(loading), Some(label)) = (&app.loading, app.loading_label()) else {
+        return Vec::new();
+    };
+    let elapsed = loading.started.elapsed();
+    let mut pieces = vec![
+        piece(theme.spinner(elapsed), theme.accent()),
+        piece(format!(" {label}"), Style::new()),
+    ];
+    if elapsed.as_secs() > 0 {
+        pieces.push(piece(format!("  {}", (t().duration)(elapsed)), theme.dim()));
+    }
+    pieces
+}
+
+fn draw_preview(painter: &mut Painter, app: &mut App, area: Rect) {
+    if area.is_empty() {
+        return;
+    }
+    let t = t();
+    let theme = painter.theme;
+    let queue = app.selection.len().min(usize::from(area.height) / 3);
+    let mut body = area;
+    if queue > 0 {
+        body.height -= queue as u16 + 2;
+        draw_queue(painter, app, area, queue);
+    }
+    app.update_preview();
+    let Some(entry) = app.highlighted() else {
+        return;
+    };
+    let row = |line: u16| Rect::new(body.x, body.y + line, body.width, 1).intersection(body);
+    let name = entry.name.trim_end_matches('/');
+    let title = truncate(name, body.width.into());
+    painter.line(row(0), vec![piece(title, theme.strong())]);
+    let Some(preview) = &mut app.preview else {
+        painter.line(row(1), vec![piece(t.folder, theme.dim())]);
+        return;
+    };
+    let kind = shell(
+        &app.entries[match app.rows[app.cursor] {
+            Row::Entry(index) => index,
+            Row::Parent => return,
+        }],
+    );
+    let mut problem = None;
+    let summary = match &preview.contents {
+        Some(Ok(code)) => (t.code_summary)(kind, code.size, code.lines.len()),
+        Some(Err(error)) => {
+            problem = Some(error.clone());
+            String::new()
+        }
+        None => (t.read_code)(&key_label(KeyCode::Enter)),
+    };
+    painter.line(row(1), vec![piece(summary, theme.dim())]);
+    let text = Rect::new(
+        body.x,
+        body.y + 3,
+        body.width,
+        body.height.saturating_sub(3),
+    )
+    .intersection(body);
+    if let Some(problem) = problem {
+        dialogs::paragraph(
+            painter,
+            text,
+            &[
+                (problem.cause.as_str(), theme.error()),
+                (problem.advice.as_str(), Style::new()),
+            ],
+        );
+        return;
+    }
+    draw_reader(painter, &mut preview.reader, text, kind);
+    painter.zones.add(body, Target::Preview);
+}
+
+fn draw_queue(painter: &mut Painter, app: &App, area: Rect, shown: usize) {
+    let theme = painter.theme;
+    let t = t();
+    let top = area.bottom() - shown as u16 - 1;
+    let title = format!(" {} ", (t.queue)(app.selection.len()));
+    let heading = Rect::new(area.x, top, area.width, 1);
+    painter.rule(heading);
+    painter.line(
+        Rect::new(area.x + 1, top, area.width - 1, 1),
+        vec![piece(title, theme.checked())],
+    );
+    let hidden = app.selection.len() - shown;
+    for (index, entry) in app.selection.iter().take(shown).enumerate() {
+        let place = Rect::new(area.x, top + 1 + index as u16, area.width, 1);
+        if hidden > 0 && index + 1 == shown {
+            let more = (t.queue_more)(hidden + 1);
+            painter.line(place, vec![piece(format!("    {more}"), theme.dim())]);
+        } else {
+            painter.line(
+                place,
+                vec![
+                    piece(format!("{:>3} ", index + 1), theme.checked()),
+                    piece(entry.name.clone(), Style::new()),
+                ],
+            );
+        }
+    }
+}
+
+pub fn draw_reader(painter: &mut Painter, reader: &mut Reader, area: Rect, shell: Option<Shell>) {
+    if area.is_empty() {
+        return;
+    }
+    reader.resize(area.width.into(), area.height.into());
+    let theme = painter.theme;
+    let gutter = reader.gutter();
+    for (offset, (index, range)) in reader
+        .rows
+        .iter()
+        .skip(reader.scroll)
+        .take(area.height.into())
+        .enumerate()
+    {
+        let place = Rect::new(area.x, area.y + offset as u16, area.width, 1);
+        let mut pieces = Vec::new();
+        match &reader.lines[*index] {
+            Line::Code(number, text) => {
+                let label = if range.start == 0 {
+                    format!("{number:>cells$}  ", cells = gutter - 2)
+                } else {
+                    " ".repeat(gutter)
+                };
+                pieces.push(piece(label, theme.dim()));
+                match shell {
+                    Some(shell) => {
+                        for (token_range, token) in tokens(text, shell) {
+                            let start = token_range.start.max(range.start);
+                            let end = token_range.end.min(range.end);
+                            if start < end {
+                                let style = match token {
+                                    Token::Plain => Style::new(),
+                                    Token::Comment => theme.comment(),
+                                    Token::Text => theme.string(),
+                                    Token::Keyword => theme.keyword(),
+                                    Token::Variable => theme.variable(),
+                                };
+                                pieces.push(piece(&text[start..end], style));
+                            }
+                        }
+                    }
+                    None => pieces.push(piece(&text[range.clone()], Style::new())),
+                }
+            }
+            line => pieces.push(piece(&line.text()[range.clone()], Style::new())),
+        }
+        painter.line(place, pieces);
+    }
+}
+
+fn draw_status(painter: &mut Painter, app: &App, areas: &Areas) {
+    let theme = painter.theme;
+    let t = t();
+    let mut left = vec![piece(" ", Style::new())];
+    if let Some(notice) = &app.notice {
+        let (glyph, style) = match notice.tone {
+            Tone::Neutral => ("", Style::new()),
+            Tone::Success => (theme.success_glyph(), theme.success()),
+            Tone::Failure => (theme.failure_glyph(), theme.error()),
+        };
+        if !glyph.is_empty() {
+            left.push(piece(format!("{glyph} "), style));
+        }
+        left.push(piece(notice.text.clone(), style));
+    } else if areas.preview.is_empty() && !app.selection.is_empty() {
+        left.push(piece((t.queue)(app.selection.len()), theme.checked()));
+        let names: Vec<String> = app
+            .selection
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| format!("{} {}", index + 1, entry.name))
+            .collect();
+        let used = pieces_width(&left) + 4;
+        let room = usize::from(areas.status.width).saturating_sub(used);
+        left.push(piece(
+            format!("   {}", truncate(&names.join("  "), room)),
+            Style::new(),
+        ));
+    }
+    let hidden = app.hidden;
+    let missing = match (hidden.bash > 0, hidden.powershell > 0) {
+        (true, false) => Some(Shell::Bash),
+        (false, true) => Some(Shell::PowerShell),
+        _ => None,
+    };
+    let text = (t.hidden)(hidden.bash + hidden.powershell, missing, hidden.others);
+    let right = if text.is_empty() || app.loading.is_some() {
+        Vec::new()
+    } else {
+        vec![piece(format!("{text} "), theme.dim())]
+    };
+    painter.split_line(areas.status, left, right);
+}
+
+/// Order on screen, whatever the order in which actions give up their place.
+const ACTION_ORDER: [Command; 12] = [
+    Command::Back,
+    Command::Open,
+    Command::Toggle,
+    Command::Search,
+    Command::Run,
+    Command::Clear,
+    Command::Filter,
+    Command::Parent,
+    Command::Refresh,
+    Command::Address,
+    Command::Help,
+    Command::Quit,
+];
+
+fn draw_actions(painter: &mut Painter, app: &App, area: Rect) {
+    let t = t();
+    if app.focus == Focus::Search && app.loading.is_none() {
+        let mut rest = shift(area, 1);
+        for (code, label) in [
+            (KeyCode::Enter, t.open),
+            (KeyCode::Tab, t.list),
+            (KeyCode::Esc, t.clear_search),
+        ] {
+            let parts = painter.shortcut(&key_label(code), label, false);
+            rest = shift(painter.group(rest, parts, Target::Key(code)), 3);
+        }
+        let arrows = format!("{} {}", key_label(KeyCode::Up), key_label(KeyCode::Down));
+        let parts = painter.shortcut(&arrows, t.choose, false);
+        painter.line(rest, parts.into());
+        return;
+    }
+    let label = |command: Command| match command {
+        Command::Run if app.selection.len() > 1 => {
+            format!("{} ({})", (t.command)(command), app.selection.len())
+        }
+        Command::Filter if app.show_all => t.show_compatible.to_owned(),
+        Command::Filter => t.show_all.to_owned(),
+        _ => (t.command)(command).to_owned(),
+    };
+    let text = |command: Command| (key_label(keys(command)[0]), label(command));
+    let mut shown = actions(app);
+    let cells = |commands: &[Command], gap: usize| -> usize {
+        commands
+            .iter()
+            .map(|command| {
+                let (key, label) = text(*command);
+                width(&key) + 1 + width(&label) + gap
+            })
+            .sum::<usize>()
+            + 1
+            - gap
+    };
+    let available = usize::from(area.width);
+    let smallest_gap = if available < 32 { 1 } else { 2 };
+    while shown.len() > 1 && cells(&shown, smallest_gap) > available {
+        shown.pop();
+    }
+    shown.sort_by_key(|command| ACTION_ORDER.iter().position(|known| known == command));
+    let gap = if cells(&shown, 3) <= available {
+        3
+    } else {
+        smallest_gap
+    };
+    let mut rest = shift(area, 1);
+    for (index, command) in shown.iter().enumerate() {
+        let focused = app.focus == Focus::Actions && app.focus_index == index;
+        let (key, label) = text(*command);
+        let parts = painter.shortcut(&key, &label, focused);
+        rest = shift(
+            painter.group(rest, parts, Target::Command(*command)),
+            gap as u16,
+        );
+    }
 }

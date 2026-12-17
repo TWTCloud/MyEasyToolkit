@@ -20,3 +20,8 @@ vt100 = "0.15"
 [profile.release]
 strip = true
 lto = true
+
+# vt100 0.15 compte sur le débordement d'entier pour l'historique plus haut que l'écran :
+# sans ce réglage, la console ne planterait qu'en développement et dans les tests.
+[profile.dev.package.vt100]
+overflow-checks = false
