@@ -61,6 +61,7 @@ say "Installation terminée : $bin_dir/myeasytoolkit" "Installed: $bin_dir/myeas
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *)
+    # shellcheck disable=SC2016 # $PATH is for the shell of the user, not for this script.
     command="$(printf 'export PATH=%q:"$PATH"' "$bin_dir")"
     say "Pour cette session, exécutez : $command" "For this session, run: $command"
     ;;
