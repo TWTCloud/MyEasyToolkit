@@ -375,7 +375,7 @@ fn draw_report(painter: &mut Painter, app: &App, report: &Report, footer: Footer
             StepResult::NotStarted(problem) => (
                 theme.failure_glyph(),
                 theme.error(),
-                format!("{} : {}", t.could_not_start, problem.cause),
+                (t.could_not_start)(&problem.cause),
             ),
             StepResult::NotRun => ("-", theme.dim(), t.not_run.to_owned()),
         };

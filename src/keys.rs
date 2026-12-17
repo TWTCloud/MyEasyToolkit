@@ -111,6 +111,8 @@ pub enum Topic {
 pub enum Keys {
     Of(&'static [Command]),
     Other(&'static [KeyCode]),
+    /// Running, and the answer that depends on the language.
+    Execute,
     Control(char),
     Shift(&'static [KeyCode]),
 }
@@ -168,7 +170,7 @@ pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
                     KeyCode::PageDown,
                 ]),
             ),
-            (Topic::Execute, Keys::Other(&[EXECUTE, char('o')])),
+            (Topic::Execute, Keys::Execute),
         ],
     ),
     (
@@ -211,6 +213,7 @@ impl Keys {
             Keys::Of([command]) => join(keys(*command)),
             Keys::Of(commands) => join(&commands.iter().map(|c| keys(*c)[0]).collect::<Vec<_>>()),
             Keys::Other(codes) => join(codes),
+            Keys::Execute => join(&[EXECUTE, t.yes]),
             Keys::Control(c) => format!("Ctrl+{c}"),
             Keys::Shift(codes) => format!("{}+{}", t.shift, join(codes)),
         }

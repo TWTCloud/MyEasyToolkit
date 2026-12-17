@@ -45,6 +45,7 @@ fn check_interactive_failure(batch: bool) {
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_myeasytoolkit"));
     command.cwd(directory.path());
     command.env("TERM", "xterm-256color");
+    command.env("LC_ALL", "fr_FR.UTF-8");
     let mut child = pty.slave.spawn_command(command).unwrap();
     drop(pty.slave);
     let mut reader = pty.master.try_clone_reader().unwrap();

@@ -8,7 +8,7 @@ use crate::{
     repository::{github_url, Entry, Tree},
     script::{Interpreters, Shell},
     session::draw_app,
-    texts::{t, Problem},
+    texts::{t, Problem, ENGLISH, SPOKEN},
     theme::{Glyphs, Theme},
     view::draw,
 };
@@ -1757,4 +1757,56 @@ fn a_description_cannot_pass_for_code() {
     let text = screen.text();
     assert!(text.contains("rm -rf ici"), "{text}");
     assert!(!text.contains("\n  1  #!/usr/bin/env bash"), "{text}");
+}
+
+#[test]
+fn every_screen_speaks_english_without_cutting_it() {
+    SPOKEN.set(&ENGLISH);
+    let folder = folder(&[("a.sh", "echo ok"), ("b.ps1", ""), ("sub/", "")]);
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    let mut check = |keys: &[KeyCode], expected: &[&str]| {
+        screen.press(keys);
+        screen.wait(|app| app.loading.is_none());
+        let text = screen.text();
+        for expected in expected {
+            assert!(text.contains(expected), "{expected} :\n{text}");
+        }
+        assert!(!text.contains(['é', 'è', 'à', '’', '«']), "{text}");
+    };
+    check(
+        &[],
+        &[
+            "Search 2 items",
+            "1 script hidden (no PowerShell)",
+            "Enter Open",
+            "q Quit",
+        ],
+    );
+    check(
+        &[Char('?')],
+        &["Deselect everything, then undo", "Esc Close"],
+    );
+    check(
+        &[Esc, Down, Enter],
+        &["Run this script with your permissions?  Esc Back   x Run"],
+    );
+    check(
+        &[Esc, Char(' '), Char('x')],
+        &["Run this script?", "Stop on error: yes"],
+    );
+    check(
+        &[Esc, Char('q')],
+        &["1 script is selected: it will not be remembered."],
+    );
+    check(
+        &[Esc, Char('/'), Char('z')],
+        &[
+            "Search for “z” in the subfolders",
+            "No name contains “z” in this folder.",
+        ],
+    );
+    check(
+        &[Esc, Char('2')],
+        &["Address of the file index", "Esc Cancel   Enter Open"],
+    );
 }

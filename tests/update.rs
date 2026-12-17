@@ -81,6 +81,7 @@ struct Scene {
     key: KeyPair,
     files: HashMap<String, Vec<u8>>,
     installed: &'static str,
+    locale: &'static str,
 }
 
 impl Scene {
@@ -99,6 +100,7 @@ impl Scene {
             key: new_key(),
             files: HashMap::new(),
             installed: INSTALLED,
+            locale: "fr_FR.UTF-8",
         };
         let (_, archive) = artifact(version);
         scene.publish(manifest(version, &artifact_name(), &archive));
@@ -150,6 +152,7 @@ impl Scene {
         Command::new(self.exe())
             .arg("update")
             .args(arguments)
+            .env("LC_ALL", self.locale)
             .env("MET_UPDATE_BASE_URL", base_url)
             .env("MET_UPDATE_KEYS", self.key.pk.to_base64())
             .env("MET_UPDATE_INSTALLED", self.installed)
@@ -393,4 +396,35 @@ fn help_documents_the_command() {
     assert!(text(&output).contains("100"), "{}", text(&output));
     let general = Command::new(scene.exe()).arg("--help").output().unwrap();
     assert!(text(&general).contains("myeasytoolkit update"));
+}
+
+#[test]
+fn the_command_speaks_the_language_of_the_system() {
+    let mut scene = Scene::publishing(PUBLISHED);
+    for (locale, usage, newer, unknown) in [
+        (
+            "fr_FR.UTF-8",
+            "Usage : ",
+            "est disponible",
+            "Option inconnue",
+        ),
+        ("en_US.UTF-8", "Usage: ", "is available", "Unknown option"),
+        // Neither French nor English: English.
+        ("de_DE.UTF-8", "Usage: ", "is available", "Unknown option"),
+    ] {
+        scene.locale = locale;
+        let help = text(&scene.run(&["--help"]));
+        assert!(help.contains(usage) && help.contains("100"), "{help}");
+        let check = text(&scene.run(&["--check"]));
+        assert!(check.contains(newer), "{check}");
+        let error = text(&scene.run(&["--chekc"]));
+        assert!(error.contains(unknown), "{error}");
+        let general = Command::new(scene.exe())
+            .arg("--help")
+            .env("LC_ALL", locale)
+            .output()
+            .unwrap();
+        let general = text(&general);
+        assert!(general.contains(usage), "{general}");
+    }
 }
