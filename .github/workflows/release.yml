@@ -11,6 +11,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     environment: prod
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
@@ -40,6 +41,16 @@ jobs:
           tag="build-$revision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/myeasytoolkit-source.tar.gz"
           printf 'revision=%s\nrelease_tag=%s\nsource_url=%s\n' "$revision" "$tag" "$source_url" >> "$GITHUB_OUTPUT"
+      - name: Require a newer version and an embedded update key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_id="$(cargo pkgid --locked)"
+          bash packaging/validate-release-version.sh "${package_id##*[#@]}"
+          # Sans clé, les binaires de cette version ne pourraient jamais se mettre à jour.
+          grep -q '^RW' packaging/update-signing-keys.pub || { echo 'Aucune clé publique de mise à jour intégrée : voir docs/cle-signature-mises-a-jour.md.' >&2; exit 1; }
       - name: Verify access to the site deployment workflow
         env:
           GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
@@ -104,8 +115,45 @@ jobs:
           name: release-${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
-  publish:
+  sign-updates:
     needs: [validate, build]
+    # minisign est absent d'Ubuntu 22.04. Un job à part n'expose que cette clé.
+    runs-on: ubuntu-24.04
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-artifacts
+          merge-multiple: true
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Read the version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_id="$(cargo pkgid --locked)"
+          printf 'version=%s\n' "${package_id##*[#@]}" >> "$GITHUB_OUTPUT"
+      - name: Sign update manifest and archives
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash packaging/sign-updates.sh release-artifacts "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-updates
+          path: |
+            release-artifacts/manifest.json
+            release-artifacts/*.minisig
+          if-no-files-found: error
+  publish:
+    needs: [validate, build, sign-updates]
     runs-on: ubuntu-22.04
     environment: prod
     permissions:
@@ -158,6 +206,8 @@ jobs:
           [[ "$fingerprint" == "$expected" ]] || { echo 'La clé de signature ne correspond pas à la clé de confiance.' >&2; exit 1; }
           bash packaging/stage-release.sh release-artifacts distribution "$fingerprint"
           cmp packaging/myeasytoolkit-archive-keyring.gpg distribution/apt/myeasytoolkit-archive-keyring.gpg
+          cp release-artifacts/manifest.json release-artifacts/*.minisig distribution/releases/latest/
+          (cd distribution/releases/latest && jq -r '.artifacts | to_entries[] | "\(.value.sha256)  \(.key)"' manifest.json | sha256sum --check --strict)
           tar -C distribution -czf distribution.tar.gz apt releases install.sh install.ps1 _headers
           gpg --batch --yes --pinentry-mode loopback --passphrase-file "$MET_GPG_PASSPHRASE_FILE" --local-user "$fingerprint" --detach-sign --output distribution.tar.gz.sig distribution.tar.gz
       - name: Publish signed bundle to GitHub

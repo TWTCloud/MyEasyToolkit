@@ -5,21 +5,24 @@ Debian dans `packaging/changelogs/`, sous le nom `PAQUET_VERSION_changelog`.
 Pour le paquet de trousseau, utiliser sa propre version. L’index stable signé
 annonce l’URL utilisée par `apt changelog`.
 
-Le workflow « Publish validated release » peut être lancé manuellement sur `main`. Le lancement automatique après une CI réussie sur `main` est désactivé tant que la variable de dépôt `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` n'est pas définie à `true`. Il refuse de publier si le commit validé n’est plus la tête de `main`, construit les binaires et les deux paquets Debian, génère le dépôt APT, signe l’ensemble de distribution et demande au dépôt MyEasyToolkit.com de le publier.
+Le workflow « Publish validated release » peut être lancé manuellement sur `main`. Le lancement automatique après une CI réussie sur `main` est désactivé tant que la variable de dépôt `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` n'est pas définie à `true`. Il refuse de publier si le commit validé n’est plus la tête de `main` ou si la version de `Cargo.toml` ne dépasse pas celle de la dernière release `build-…` de ce dépôt : `myeasytoolkit update` n’installe qu’une version supérieure, une republication à version égale n’atteindrait donc personne. Si seul le déploiement du site a échoué, relancez « Deploy distribution » dans MyEasyToolkit.com avec la release existante. Le workflow de publication construit les binaires et les deux paquets Debian, génère le dépôt APT, signe l’ensemble de distribution et demande au dépôt MyEasyToolkit.com de le publier.
 
 La publication exige :
 
 - une sous-clé OpenPGP de signature dédiée : son export privé ASCII protégé est placé dans le secret `APT_SIGNING_KEY` de l'environnement `prod` et sa phrase secrète dans `APT_SIGNING_PASSPHRASE`, au même endroit. La clé principale privée reste hors de la CI. La nouvelle clé et la transition de confiance APT sont traitées séparément ;
 - le secret `PACKAGES_MYEASYTOOLKIT_COM` de l'environnement `prod` : un jeton GitHub (le jeton Cloudflare du même nom est dans MyEasyToolkit.com), nommé d'après l'hôte `packages.myeasytoolkit.com` que la publication met à jour, limité au dépôt MyEasyToolkit.com avec la permission Actions en écriture ;
+- la clé de signature des mises à jour : `UPDATE_SIGNING_KEY` et `UPDATE_SIGNING_PASSWORD`, dans le même environnement, avec sa partie publique dans `packaging/update-signing-keys.pub`. Voir [Clé de signature des mises à jour](cle-signature-mises-a-jour.md) ;
 - le site doit disposer de ses propres accès Cloudflare, d’une CI verte sur sa branche principale et d'un runner de déploiement disponible ;
 - les deux dépôts doivent contenir le même trousseau public de production. Activer ensuite `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` seulement après validation du parcours complet.
 
-L'environnement GitHub `prod` n'accepte que la branche `main` : les jobs `validate` et `publish` de la publication et le job du workflow « Verify distribution signing key » le déclarent pour lire ces trois secrets. Un secret ne se relit pas, il se remplace :
+L'environnement GitHub `prod` n'accepte que la branche `main` : les jobs `validate`, `sign-updates` et `publish` de la publication et ceux du workflow « Verify distribution signing key » le déclarent pour lire ces secrets. Un secret ne se relit pas, il se remplace :
 
 ```bash
 gh secret set APT_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit
 gh secret set APT_SIGNING_PASSPHRASE --env prod --repo TWTCloud/MyEasyToolkit
 gh secret set PACKAGES_MYEASYTOOLKIT_COM --env prod --repo TWTCloud/MyEasyToolkit
+gh secret set UPDATE_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit < active.key
+gh secret set UPDATE_SIGNING_PASSWORD --env prod --repo TWTCloud/MyEasyToolkit
 ```
 
 Ne jamais committer de clé privée ou de phrase secrète. L’installateur shell publié incorpore la somme SHA-256 du trousseau public d’amorçage. Un changement de clé de signature des installations existantes suit la procédure de rotation. Les URL de publication sont servies par le Worker du dépôt `TWTCloud/MyEasyToolkit.com` (dépôt de distribution à accès restreint).
@@ -27,6 +30,10 @@ Ne jamais committer de clé privée ou de phrase secrète. L’installateur shel
 Le workflow manuel « Verify distribution signing key » vérifie sur `main` les deux secrets de signature, l'absence de clé principale privée, leur correspondance avec le trousseau public et l'accès du jeton au workflow du site, sans créer de version ni déployer de site. La lecture du workflow ne prouve pas que le jeton pourra le déclencher ; ce droit doit aussi être vérifié lors de la réception du parcours de publication.
 
 `bash packaging/build-apt-repository.sh REPERTOIRE_PAQUETS SORTIE EMPREINTE [PAQUET_CLES.deb]` construit un dépôt APT dans un répertoire encore inexistant. La variable `MET_GPG_PASSPHRASE_FILE` peut désigner un fichier de phrase secrète pour les clés protégées. `bash tests/apt-repository.sh` utilise uniquement des clés éphémères et des fichiers de test sur Linux.
+
+## Signer les archives hors APT
+
+Le job `sign-updates` exécute `packaging/sign-updates.sh` sur les archives macOS, Windows et Linux. Il ajoute à `releases/latest/` le fichier `manifest.json`, sa signature `manifest.json.minisig` et une signature `.minisig` par archive, que [`myeasytoolkit update`](mise-a-jour.md) vérifie. Le Worker du site sert ce dossier tel quel : aucun routage n’est à ajouter. `bash tests/sign-updates.sh` contrôle l’ensemble avec des clés jetables ; il demande `minisign`, `jq` et `sha256sum`.
 
 ## Préparer le paquet de clés publiques
 

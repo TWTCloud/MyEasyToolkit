@@ -16,6 +16,7 @@ mod script;
 mod session;
 mod texts;
 mod theme;
+mod update;
 mod view;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -31,6 +32,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{}", (texts::t().sources_of_this_version)(source_url));
             }
             return Ok(());
+        }
+        Some("update") => {
+            let arguments: Vec<_> = std::env::args().skip(2).collect();
+            std::process::exit(update::run(&arguments));
         }
         _ => {}
     }

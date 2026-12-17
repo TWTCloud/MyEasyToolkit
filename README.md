@@ -21,6 +21,15 @@ Use the arrow keys to navigate, `/` to search, Space to select several scripts, 
 
 ![MyEasyToolkit showing the scripts of a folder, two of them checked, and the code of the highlighted one](docs/images/myeasytoolkit-terminal.png)
 
+## Update
+
+| Installation | Command |
+| --- | --- |
+| Debian and Ubuntu, through APT | `sudo apt update && sudo apt install --only-upgrade myeasytoolkit` |
+| macOS, Windows, and Linux without APT | `myeasytoolkit update` |
+
+`myeasytoolkit update` verifies the publisher's signature with a key built into the program before replacing it, and keeps the previous version. `myeasytoolkit update --check` only reports whether a newer version exists (exit code 100). Versions up to 0.1.8 do not have this command: run the installation command again once. See the [update guide in French](docs/mise-a-jour.md) for exit codes and rollback.
+
 ## Platforms and limits
 
 | Platform | Installation |

@@ -1,5 +1,7 @@
 # Prototype de vérification de mises à jour
 
+La commande `myeasytoolkit update` n’utilise pas ce prototype : elle vérifie un manifeste signé au format minisign, décrit dans [Mettre à jour MyEasyToolkit](../../docs/mise-a-jour.md).
+
 Cette expérience autonome ne télécharge, n'installe et ne lance aucune mise à jour. Elle ne modifie pas les installateurs ni les fichiers publiés. Elle n'est pas utilisée par MyEasyToolkit et n'est pas prête pour la production.
 
 Le vérificateur contrôle la signature OpenPGP détachée d'un manifeste JSON brut, avec la clé publique du projet et l'empreinte exacte de sa sous-clé de production. Il vérifie l'état de validité et de révocation contenu dans le certificat qu'il possède, la date limite du manifeste, la plateforme, un nom de fichier précis, sa taille et son empreinte SHA-256. Il ne prend pas la clé publique du serveur. L'exécutable expérimental accepte des fichiers locaux et n'installe rien.

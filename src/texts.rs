@@ -634,6 +634,7 @@ static FRENCH: Texts = Texts {
     shift: "Maj",
     usage: "\
 Usage : myeasytoolkit [ADRESSE]
+        myeasytoolkit update [--check]
 
 Trouvez un script Bash ou PowerShell, lisez son code, puis lancez-le.
 
@@ -643,8 +644,9 @@ Exemples
   myeasytoolkit https://scripts.exemple.fr/outils/
 
 Options
-  -h, --help       afficher cette aide
-  -V, --version    afficher la version
+  -h, --help         afficher cette aide
+  -V, --version      afficher la version
+  update [--check]   mettre l’outil à jour hors APT, ou seulement vérifier
 ",
     usage_notes: "\
 Variables d’environnement

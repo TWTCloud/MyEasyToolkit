@@ -7,6 +7,8 @@ myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 ```
 
+`myeasytoolkit update` met l’outil à jour hors APT ; voir le [guide de mise à jour](mise-a-jour.md). Pour ouvrir un hôte HTTP nommé `update`, indiquez son adresse complète : `https://update/`.
+
 Sans adresse, l’outil s’ouvre sur le dossier courant. `myeasytoolkit --help` résume les options et les raccourcis ; `?` affiche la même aide dans l’outil.
 
 ## Choisir une source
