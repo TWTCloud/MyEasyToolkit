@@ -1,6 +1,7 @@
 mod console;
 mod description;
 mod repository;
+mod update;
 
 use crossterm::{
     event::{
@@ -2200,11 +2201,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("--help" | "-h") => {
-            println!("Usage : myeasytoolkit [URL_DU_DEPOT]\nNaviguez avec le clavier ou la souris ; confirmez avant chaque exécution.");
+            println!("Usage : myeasytoolkit [URL_DU_DEPOT]\n        myeasytoolkit update [--check]\n\nNaviguez avec le clavier ou la souris ; confirmez avant chaque exécution.\n\n  update     met l’outil à jour (détails : myeasytoolkit update --help)\n  --version  affiche la version installée");
             if let Some(source_url) = option_env!("MET_SOURCE_URL") {
                 println!("Sources de cette version : {source_url}");
             }
             return Ok(());
+        }
+        Some("update") => {
+            let arguments: Vec<_> = std::env::args().skip(2).collect();
+            std::process::exit(update::run(&arguments));
         }
         _ => {}
     }
