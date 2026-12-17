@@ -1,30 +1,52 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
-python3 -m http.server 8766 --bind 127.0.0.1 --directory "$work" > /dev/null 2>&1 &
-server=$!
-trap 'kill "$server" 2> /dev/null || true; rm -rf "$work"' EXIT
-curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8766/
-export MET_MANIFEST_URL=http://127.0.0.1:8766/manifest.json
-accept() { bash packaging/validate-release-version.sh "$1" > /dev/null; }
+trap 'rm -rf "$work"' EXIT
+export RELEASE_FIXTURE="$work"
+export GITHUB_REPOSITORY=TWTCloud/MyEasyToolkit
+cat > "$work/gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == api ]]
+case "$2" in
+  "repos/$GITHUB_REPOSITORY/releases?per_page=100") shift 2; [[ "$1" == --jq ]]; jq -r "$2" "$RELEASE_FIXTURE/releases.json" ;;
+  "repos/$GITHUB_REPOSITORY/contents/Cargo.toml?ref="*) cat "$RELEASE_FIXTURE/${2##*=}" ;;
+  *) exit 2 ;;
+esac
+MOCK
+chmod +x "$work/gh"
+export PATH="$work:$PATH"
+accept() { bash "$root/packaging/validate-release-version.sh" "$1" > /dev/null; }
 refuse() {
   if accept "$2" 2> /dev/null; then echo "Devait être refusé : $1" >&2; exit 1; fi
 }
 
-accept 0.1.8 # Aucun manifeste en ligne : première publication signée.
-refuse 'préversion' 0.2.0-rc.1
+old=1111111111111111111111111111111111111111
+last=2222222222222222222222222222222222222222
+draft=3333333333333333333333333333333333333333
+printf '[package]\nname = "myeasytoolkit"\nversion = "0.1.7"\n' > "$work/$old"
+printf '[package]\nname = "myeasytoolkit"\nversion = "0.1.9"\n\n[dependencies.autre]\nversion = "7.0.0"\n' > "$work/$last"
+printf '[package]\nversion = "9.0.0"\n' > "$work/$draft"
 
-printf '{"version":"0.1.9"}' > "$work/manifest.json"
+echo '[]' > "$work/releases.json"
+accept 0.1.0 # Aucune publication : la première est libre.
+
+# L'API ne trie pas par date de publication, et d'autres releases peuvent exister.
+jq -n --arg old "$old" --arg last "$last" --arg draft "$draft" '[
+  {tag_name: "build-\($old)-12-1", draft: false, published_at: "2026-01-01T00:00:00Z"},
+  {tag_name: "build-\($last)-13-2", draft: false, published_at: "2026-02-01T00:00:00Z"},
+  {tag_name: "build-\($draft)-14-1", draft: true, published_at: null},
+  {tag_name: "notes", draft: false, published_at: "2026-03-01T00:00:00Z"}
+]' > "$work/releases.json"
 accept 0.1.10
 accept 1.0.0
 refuse 'version déjà publiée' 0.1.9
 refuse 'version plus ancienne' 0.1.8
+refuse 'préversion' 0.2.0-rc.1
 
-printf '<html>' > "$work/manifest.json"
-refuse 'manifeste illisible' 9.9.9
-mv "$work/manifest.json" "$work/autre"
-mkdir "$work/manifest.json"
-refuse 'réponse ni 200 ni 404' 9.9.9
-kill "$server"
-refuse 'serveur injoignable' 9.9.9
+echo 'name = "myeasytoolkit"' > "$work/$last"
+refuse 'version publiée illisible' 9.9.9
+rm "$work/releases.json"
+refuse 'GitHub injoignable' 9.9.9

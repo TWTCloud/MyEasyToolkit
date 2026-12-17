@@ -11,6 +11,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     environment: prod
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
@@ -41,6 +42,8 @@ jobs:
           source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/myeasytoolkit-source.tar.gz"
           printf 'revision=%s\nrelease_tag=%s\nsource_url=%s\n' "$revision" "$tag" "$source_url" >> "$GITHUB_OUTPUT"
       - name: Require a newer version and an embedded update key
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail

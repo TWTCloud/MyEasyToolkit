@@ -5,7 +5,7 @@ Debian dans `packaging/changelogs/`, sous le nom `PAQUET_VERSION_changelog`.
 Pour le paquet de trousseau, utiliser sa propre version. L’index stable signé
 annonce l’URL utilisée par `apt changelog`.
 
-Le workflow « Publish validated release » peut être lancé manuellement sur `main`. Le lancement automatique après une CI réussie sur `main` est désactivé tant que la variable de dépôt `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` n'est pas définie à `true`. Il refuse de publier si le commit validé n’est plus la tête de `main` ou si la version de `Cargo.toml` ne dépasse pas celle du manifeste en ligne : `myeasytoolkit update` n’installe qu’une version supérieure, une republication à version égale n’atteindrait donc personne. Il construit les binaires et les deux paquets Debian, génère le dépôt APT, signe l’ensemble de distribution et demande au dépôt MyEasyToolkit.com de le publier.
+Le workflow « Publish validated release » peut être lancé manuellement sur `main`. Le lancement automatique après une CI réussie sur `main` est désactivé tant que la variable de dépôt `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` n'est pas définie à `true`. Il refuse de publier si le commit validé n’est plus la tête de `main` ou si la version de `Cargo.toml` ne dépasse pas celle de la dernière release `build-…` de ce dépôt : `myeasytoolkit update` n’installe qu’une version supérieure, une republication à version égale n’atteindrait donc personne. Si seul le déploiement du site a échoué, relancez « Deploy distribution » dans MyEasyToolkit.com avec la release existante. Le workflow de publication construit les binaires et les deux paquets Debian, génère le dépôt APT, signe l’ensemble de distribution et demande au dépôt MyEasyToolkit.com de le publier.
 
 La publication exige :
 
