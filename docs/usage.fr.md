@@ -42,6 +42,14 @@ Les chargements n’immobilisent pas l’interface : une animation et la durée 
 
 La recherche filtre la liste pendant la saisie, sur le nom des éléments du dossier ouvert. Plusieurs mots affinent le résultat, dans n’importe quel ordre. `Entrée` ouvre l’élément surligné, `Tab` rejoint la liste en gardant le filtre, `Échap` efface la recherche sans perdre l’élément trouvé.
 
+La dernière ligne de la liste propose de chercher plus loin ; quand le dossier ne donne aucun résultat, `Entrée` suffit :
+
+- **Local** : le dossier ouvert et ses sous-dossiers. Les dossiers cachés (`.git`, par exemple) et les liens ne sont pas parcourus.
+- **GitHub** : tout le dépôt, en une seule demande, quel que soit le dossier ouvert.
+- **HTTP** : non proposé, car il faudrait demander chaque dossier au serveur.
+
+Chaque résultat affiche alors son chemin, qui compte dans la recherche : `vpn wire` ou `vpn/wire` trouve `reseau/vpn/wireguard.sh`. « Recherche incomplète », en bas à droite, signale un dossier illisible ou une limite atteinte : 50 000 éléments en local, celle de GitHub pour un très grand dépôt.
+
 À la souris, un clic surligne une ligne et un second clic l’ouvre. La case, la ligne « .. », chaque partie du chemin, la barre de défilement et toutes les commandes affichées sont cliquables.
 
 Par défaut, seuls les dossiers et les scripts dont l’interpréteur est présent sont affichés : Bash pour `.sh`, PowerShell pour `.ps1`. Les éléments masqués sont comptés en bas à droite, avec la raison. Ce filtre vérifie la présence de l’interpréteur, pas la compatibilité des commandes du script avec votre système. `.htaccess` et `.htpasswd` restent toujours masqués.

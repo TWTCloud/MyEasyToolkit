@@ -32,12 +32,16 @@ pub fn protected(entry: &Entry) -> bool {
     })
 }
 
-/// Description file of each script of a folder: `backup.txt` beside `backup.sh`.
+/// Description file of each script: `backup.txt` beside `backup.sh`, in the same folder.
 pub fn sidecars(entries: &[Entry]) -> HashMap<Url, Url> {
-    let texts: HashMap<String, &Url> = entries
+    let folder = |entry: &Entry| {
+        let path = entry.url.path();
+        path[..path.rfind('/').unwrap_or(0)].to_owned()
+    };
+    let texts: HashMap<(String, String), &Url> = entries
         .iter()
-        .filter(|entry| !entry.directory && !protected(entry))
-        .map(|entry| (leaf(entry), &entry.url))
+        .filter(|entry| !entry.directory && leaf(entry).ends_with(".txt") && !protected(entry))
+        .map(|entry| ((folder(entry), leaf(entry)), &entry.url))
         .collect();
     entries
         .iter()
@@ -45,7 +49,7 @@ pub fn sidecars(entries: &[Entry]) -> HashMap<Url, Url> {
         .filter_map(|entry| {
             let file = leaf(entry);
             let (stem, _) = file.rsplit_once('.')?;
-            let text = texts.get(&format!("{stem}.txt"))?;
+            let text = texts.get(&(folder(entry), format!("{stem}.txt")))?;
             Some((entry.url.clone(), (*text).clone()))
         })
         .collect()
@@ -93,6 +97,8 @@ pub fn clean(bytes: &[u8]) -> Result<String, &'static str> {
 pub enum Request {
     Replace(u64, Arc<Repository>, Vec<Url>),
     Prioritize(u64, Url),
+    /// One more, before the others.
+    Add(u64, Arc<Repository>, Url),
 }
 pub struct Loader {
     pub requests: mpsc::Sender<Request>,
@@ -129,7 +135,11 @@ impl Loader {
                                 }
                             }
                         }
-                        Request::Prioritize(_, _) => {}
+                        Request::Add(g, new_repo, url) if g == generation => {
+                            repo = Some(new_repo);
+                            queue.push_front(url);
+                        }
+                        Request::Prioritize(..) | Request::Add(..) => {}
                     }
                     continue;
                 }
@@ -177,6 +187,17 @@ mod tests {
         assert_eq!(sidecars[&entries[0].url], entries[1].url);
         assert!(protected(&entries[3]));
         assert!(protected(&entries[4]));
+    }
+    #[test]
+    fn sidecars_stay_in_the_folder_of_their_script() {
+        let entries = vec![
+            entry("backup.sh", "a/backup.sh"),
+            entry("backup.txt", "b/backup.txt"),
+            entry("backup.sh", "b/backup.sh"),
+        ];
+        let sidecars = sidecars(&entries);
+        assert_eq!(sidecars.len(), 1);
+        assert_eq!(sidecars[&entries[2].url], entries[1].url);
     }
     #[test]
     fn descriptions_are_limited_utf8_and_cannot_emit_terminal_controls() {

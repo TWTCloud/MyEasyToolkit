@@ -1,6 +1,7 @@
 //! Every text shown to the user. A second language is a second `Texts` value: the compiler
 //! then requires each of its entries, and `t()` is the only place that chooses.
 use crate::{
+    app::Scope,
     keys::{Command, Section, Topic},
     location::Source,
     script::Shell,
@@ -85,7 +86,10 @@ pub struct Texts {
     // List
     pub search_placeholder: fn(usize) -> String,
     pub search_count: fn(usize) -> String,
-    pub no_match: fn(&str) -> String,
+    pub scope: fn(Scope) -> &'static str,
+    pub search_further: fn(&str, Scope) -> String,
+    pub search_incomplete: &'static str,
+    pub no_match: fn(&str, Scope) -> String,
     pub no_match_advice: &'static str,
     pub empty_folder: &'static str,
     pub nothing_compatible: &'static str,
@@ -396,7 +400,16 @@ static FRENCH: Texts = Texts {
         0 => "aucun résultat".into(),
         _ => format!("{count} résultat{}", plural(count)),
     },
-    no_match: |query| format!("Aucun nom ne contient « {query} » dans ce dossier."),
+    scope: |scope| match scope {
+        Scope::Folder => "dans ce dossier",
+        Scope::Subfolders => "dans les sous-dossiers",
+        Scope::Repository => "dans tout le dépôt",
+    },
+    search_further: |query, scope| format!("Chercher « {query} » {}", (FRENCH.scope)(scope)),
+    search_incomplete: "recherche incomplète",
+    no_match: |query, scope| {
+        format!("Aucun nom ne contient « {query} » {}.", (FRENCH.scope)(scope))
+    },
     no_match_advice: "Échap efface la recherche.",
     empty_folder: "Ce dossier est vide.",
     nothing_compatible: "Aucun dossier ni script à lancer ici.",
@@ -572,7 +585,7 @@ static FRENCH: Texts = Texts {
         Topic::Ends => "Aller au début ou à la fin",
         Topic::Open => "Ouvrir le dossier, ou lire le script",
         Topic::Parent => "Remonter au dossier parent",
-        Topic::Search => "Chercher dans le dossier",
+        Topic::Search => "Chercher dans le dossier, puis plus loin",
         Topic::Filter => "Tout voir, ou seulement les scripts compatibles",
         Topic::Refresh => "Actualiser le dossier",
         Topic::Sources => "Ouvrir une source : local, HTTP ou GitHub",

@@ -6,7 +6,7 @@ use crate::{
     input::Input,
     location::{location_label, short_label, source_for, Source},
     mouse::Zones,
-    repository::{github_url, normalize_url, Entry, FetchError, Repository},
+    repository::{github_url, normalize_url, Entry, FetchError, Repository, Tree},
     script::{is_script, shell, Interpreters, Shell},
     texts::{t, Problem},
     theme::Theme,
@@ -33,6 +33,27 @@ pub enum Row {
     Parent,
     /// Index into `App::entries`.
     Entry(usize),
+    /// Offers to search beyond the folder.
+    SearchFurther,
+}
+
+/// How far a search goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Folder,
+    Subfolders,
+    Repository,
+}
+
+/// While a search goes beyond the folder, `App::entries` holds everything found there.
+pub struct Wide {
+    /// Path of each entry.
+    pub paths: Vec<String>,
+    pub complete: bool,
+    /// What the folder itself contains, for when the search ends.
+    folder: Vec<Entry>,
+    /// Descriptions are only fetched for what the user looks at: there may be thousands.
+    sidecars: HashMap<Url, Url>,
 }
 
 /// Work that needs the contents of a location, possibly after a network request.
@@ -40,6 +61,7 @@ pub enum Row {
 pub enum Action {
     Open(Url),
     OpenRoot(Url),
+    SearchFurther(Url),
     Read(Entry),
     RunSeriesStep(Entry),
 }
@@ -47,7 +69,7 @@ pub enum Action {
 impl Action {
     pub fn url(&self) -> &Url {
         match self {
-            Self::Open(url) | Self::OpenRoot(url) => url,
+            Self::Open(url) | Self::OpenRoot(url) | Self::SearchFurther(url) => url,
             Self::Read(entry) | Self::RunSeriesStep(entry) => &entry.url,
         }
     }
@@ -58,6 +80,7 @@ impl Action {
 
 pub enum Fetched {
     Folder(Vec<Entry>),
+    Tree(Tree),
     File(Arc<Code>),
 }
 
@@ -222,9 +245,11 @@ pub struct App {
     pub show_all: bool,
     pub hidden: Hidden,
     pub query: Input,
+    pub wide: Option<Wide>,
     pub preview: Option<Preview>,
 
-    listings: HashMap<Url, Vec<Entry>>,
+    pub listings: HashMap<Url, Vec<Entry>>,
+    pub trees: HashMap<Url, Tree>,
     codes: HashMap<Url, Arc<Code>>,
     /// Each script as it was last shown for reading: a series runs nothing else.
     last_read: HashMap<Url, Arc<Code>>,
@@ -271,8 +296,10 @@ impl App {
             show_all: false,
             hidden: Hidden::default(),
             query: Input::default(),
+            wide: None,
             preview: None,
             listings: HashMap::new(),
+            trees: HashMap::new(),
             codes: HashMap::new(),
             last_read: HashMap::new(),
             last_addresses: HashMap::new(),
@@ -306,11 +333,17 @@ impl App {
                 let entries = entries.clone();
                 return self.finish(action, Ok(Fetched::Folder(entries)));
             }
+        } else if let Action::SearchFurther(_) = action {
+            if let Some(tree) = self.trees.get(&url) {
+                let tree = tree.clone();
+                return self.finish(action, Ok(Fetched::Tree(tree)));
+            }
         } else if let Some(code) = self.codes.get(&url) {
             let code = code.clone();
             return self.finish(action, Ok(Fetched::File(code)));
         }
-        if url.scheme() == "file" {
+        // A single folder or file is read at once; thousands of folders are not.
+        if url.scheme() == "file" && !matches!(action, Action::SearchFurther(_)) {
             let result = fetch(&self.repo, &action);
             return self.finish(action, result);
         }
@@ -321,7 +354,8 @@ impl App {
             started: Instant::now(),
             receiver,
         });
-        // A canceled request ends on its own timeout; nobody listens to its result.
+        // Once canceled, a request ends on its own timeout and a search in subfolders at its
+        // limit; nobody listens to their result.
         thread::spawn(move || {
             let _ = sender.send(fetch(&repo, &action));
         });
@@ -348,6 +382,7 @@ impl App {
                 let is_root = matches!(action, Action::OpenRoot(_));
                 self.show_folder(action.url().clone(), entries, is_root);
             }
+            Ok(Fetched::Tree(tree)) => self.widen_search(action.url(), tree),
             Ok(Fetched::File(code)) => match action {
                 Action::RunSeriesStep(entry) => self.start_series_step(entry, code),
                 _ => {
@@ -417,6 +452,7 @@ impl App {
         }
         let previous = self.current.replace(url.clone());
         let highlighted = self.highlighted().map(|entry| entry.url.clone());
+        self.wide = None;
         self.sidecars = description::sidecars(&entries);
         self.entries = entries;
         self.overlays
@@ -449,22 +485,44 @@ impl App {
             .split_whitespace()
             .map(str::to_owned)
             .collect();
+        let further = if terms.is_empty() {
+            None
+        } else {
+            self.further()
+        };
         let mut hidden = Hidden::default();
         let mut rows = Vec::new();
         if terms.is_empty() && !self.at_root() {
             rows.push(Row::Parent);
         }
-        let described: HashSet<&Url> = self.sidecars.values().collect();
+        let beyond = self.wide.iter().flat_map(|wide| wide.sidecars.values());
+        let described: HashSet<&Url> = self.sidecars.values().chain(beyond).collect();
         let mut matching = Vec::new();
         for (index, entry) in self.entries.iter().enumerate() {
+            let label = self.label(index);
             if description::protected(entry)
-                || !self.show_all && self.hides(entry, &described, &mut hidden)
+                || !self.show_all && self.hides(entry, label, &described, &mut hidden)
             {
                 continue;
             }
-            let name = entry.name.to_lowercase();
-            if terms.iter().all(|term| name.contains(term.as_str())) {
-                let starts = terms.first().is_some_and(|term| name.starts_with(term));
+            let mut label = label.trim_end_matches('/').to_lowercase();
+            let name = self.name_start(&label);
+            // As written on screen.
+            if entry.directory {
+                label.push('/');
+            }
+            // A folder that matches must not bring everything it holds.
+            let named = |term: &String| {
+                label
+                    .rfind(term.as_str())
+                    .is_some_and(|start| start + term.len() > name)
+            };
+            if terms.iter().all(|term| label.contains(term.as_str()))
+                && (terms.is_empty() || terms.iter().any(named))
+            {
+                let starts = terms
+                    .first()
+                    .is_some_and(|term| label[name..].starts_with(term));
                 matching.push((!starts, index));
             }
         }
@@ -472,6 +530,7 @@ impl App {
             matching.sort_by_key(|(rank, _)| *rank);
         }
         rows.extend(matching.into_iter().map(|(_, index)| Row::Entry(index)));
+        rows.extend(further.map(|_| Row::SearchFurther));
         self.rows = rows;
         self.hidden = hidden;
         let first = usize::from(self.rows.first() == Some(&Row::Parent) && self.rows.len() > 1);
@@ -485,8 +544,16 @@ impl App {
     }
 
     /// Whether the compatibility filter hides an entry, counting it when it does.
-    fn hides(&self, entry: &Entry, described: &HashSet<&Url>, hidden: &mut Hidden) -> bool {
-        let dotted = entry.name.starts_with('.') || description::leaf(entry).starts_with('.');
+    fn hides(
+        &self,
+        entry: &Entry,
+        label: &str,
+        described: &HashSet<&Url>,
+        hidden: &mut Hidden,
+    ) -> bool {
+        let dotted = label.starts_with('.')
+            || self.wide.is_some() && label.contains("/.")
+            || description::leaf(entry).starts_with('.');
         if !dotted && (entry.directory || self.interpreters.supports(entry)) {
             return false;
         }
@@ -502,15 +569,35 @@ impl App {
 
     pub fn highlighted(&self) -> Option<&Entry> {
         match self.rows.get(self.cursor)? {
-            Row::Parent => None,
+            Row::Parent | Row::SearchFurther => None,
             Row::Entry(index) => self.entries.get(*index),
+        }
+    }
+
+    /// What the list calls an entry: its name, or its path in a wider search.
+    pub fn label(&self, index: usize) -> &str {
+        match &self.wide {
+            Some(wide) => &wide.paths[index],
+            None => &self.entries[index].name,
+        }
+    }
+
+    /// Where the name starts in what the list calls an entry. The titles of a file index are
+    /// free text: a slash in them separates nothing.
+    pub fn name_start(&self, label: &str) -> usize {
+        match &self.wide {
+            Some(_) => label
+                .trim_end_matches('/')
+                .rfind('/')
+                .map_or(0, |slash| slash + 1),
+            None => 0,
         }
     }
 
     pub fn toggle_filter(&mut self) {
         self.show_all = !self.show_all;
         self.keep_place();
-        self.load_descriptions();
+        self.load_missing_descriptions();
     }
 
     fn keep_place(&mut self) {
@@ -519,14 +606,75 @@ impl App {
     }
 
     pub fn search_changed(&mut self) {
+        let finished = self.query.text.trim().is_empty();
+        if finished {
+            self.narrow_search();
+        }
         self.offset = 0;
         self.update_rows(None);
+        if finished {
+            self.load_missing_descriptions();
+        }
     }
 
     pub fn clear_search(&mut self) {
+        let target = self.highlighted().map(|entry| entry.url.clone());
         self.query.clear();
-        self.keep_place();
+        self.narrow_search();
+        self.update_rows(target.as_ref());
+        self.load_missing_descriptions();
         self.focus(Focus::List);
+    }
+
+    /// Where a search can go on once the folder is not enough. A file index gives one folder
+    /// per request: searching it all would flood its server.
+    pub fn further(&self) -> Option<Scope> {
+        match self.active_source() {
+            _ if self.wide.is_some() => None,
+            Source::Local => Some(Scope::Subfolders),
+            Source::Github => Some(Scope::Repository),
+            Source::Http => None,
+        }
+    }
+
+    pub fn scope(&self) -> Scope {
+        match self.active_source() {
+            Source::Github if self.wide.is_some() => Scope::Repository,
+            _ if self.wide.is_some() => Scope::Subfolders,
+            _ => Scope::Folder,
+        }
+    }
+
+    fn search_further(&mut self) {
+        let from = match self.further() {
+            Some(Scope::Repository) => self.root.clone(),
+            Some(_) => self.current.clone(),
+            None => None,
+        };
+        if let Some(url) = from {
+            self.request(Action::SearchFurther(url));
+        }
+    }
+
+    fn widen_search(&mut self, url: &Url, tree: Tree) {
+        if url.scheme() != "file" {
+            self.trees.insert(url.clone(), tree.clone());
+        }
+        let sidecars = description::sidecars(&tree.entries);
+        let folder = std::mem::replace(&mut self.entries, tree.entries);
+        self.wide = Some(Wide {
+            paths: tree.paths,
+            complete: tree.complete,
+            folder,
+            sidecars,
+        });
+        self.search_changed();
+    }
+
+    fn narrow_search(&mut self) {
+        if let Some(wide) = self.wide.take() {
+            self.entries = wide.folder;
+        }
     }
 
     pub fn move_cursor(&mut self, delta: isize) {
@@ -547,8 +695,10 @@ impl App {
     }
 
     pub fn open_highlighted(&mut self) {
-        if self.rows.get(self.cursor) == Some(&Row::Parent) {
-            return self.parent();
+        match self.rows.get(self.cursor) {
+            Some(Row::Parent) => return self.parent(),
+            Some(Row::SearchFurther) => return self.search_further(),
+            _ => {}
         }
         let Some(entry) = self.highlighted().cloned() else {
             return;
@@ -596,6 +746,7 @@ impl App {
     pub fn refresh(&mut self) {
         if let Some(url) = self.current.clone() {
             self.listings.remove(&url);
+            self.trees.clear();
             self.codes.clear();
             self.preview = None;
             self.request(Action::Open(url));
@@ -677,6 +828,7 @@ impl App {
                 form.problem = None;
                 // An address typed again is loaded again.
                 self.listings.remove(&url);
+                self.trees.remove(&url);
                 self.request(Action::OpenRoot(url));
             }
             Err(problem) => form.problem = Some(problem),
@@ -754,11 +906,16 @@ impl App {
     fn load_descriptions(&mut self) {
         self.description_generation = self.description_generation.wrapping_add(1);
         self.descriptions.clear();
+        self.load_missing_descriptions();
+    }
+
+    /// The filter and the search change which scripts are listed: what is known stays known.
+    fn load_missing_descriptions(&mut self) {
         let mut urls = Vec::new();
         for row in &self.rows {
             let Row::Entry(index) = row else { continue };
             if let Some(sidecar) = self.sidecars.get(&self.entries[*index].url) {
-                if !urls.contains(sidecar) {
+                if !self.descriptions.contains_key(sidecar) && !urls.contains(sidecar) {
                     urls.push(sidecar.clone());
                 }
             }
@@ -770,7 +927,24 @@ impl App {
         ));
     }
 
-    /// `None` when the script has no description in the current folder.
+    /// A result found beyond the folder gets its description once the user looks at it.
+    fn describe(&mut self, entry: &Entry) {
+        let found = self
+            .wide
+            .as_mut()
+            .and_then(|wide| wide.sidecars.remove(&entry.url))
+            .filter(|_| !self.sidecars.contains_key(&entry.url));
+        if let Some(sidecar) = found {
+            self.sidecars.insert(entry.url.clone(), sidecar.clone());
+            let _ = self.loader.requests.send(description::Request::Add(
+                self.description_generation,
+                Arc::new(self.repo.clone()),
+                sidecar,
+            ));
+        }
+    }
+
+    /// `None` when the script has no description beside it.
     pub fn description(&self, entry: &Entry) -> Option<&str> {
         let sidecar = self.sidecars.get(&entry.url)?;
         Some(match self.descriptions.get(sidecar) {
@@ -805,6 +979,7 @@ impl App {
             .is_none_or(|preview| preview.url != entry.url)
         {
             let contents = if entry.url.scheme() == "file" {
+                self.describe(&entry);
                 Some(match self.repo.read(&entry.url) {
                     Ok(code) => Ok(Arc::new(code)),
                     Err(FetchError::Failed(problem)) => Err(problem),
@@ -851,6 +1026,7 @@ impl App {
     }
 
     pub fn read(&mut self, entry: Entry, in_series: bool) {
+        self.describe(&entry);
         self.push(Dialog::Script(Sheet {
             entry: entry.clone(),
             contents: Contents::Loading,
@@ -1251,11 +1427,12 @@ impl App {
 }
 
 fn fetch(repo: &Repository, action: &Action) -> Result<Fetched, FetchError> {
-    if action.opens_folder() {
-        repo.list(action.url()).map(Fetched::Folder)
-    } else {
-        repo.read(action.url())
-            .map(|code| Fetched::File(Arc::new(code)))
+    match action {
+        Action::Open(url) | Action::OpenRoot(url) => repo.list(url).map(Fetched::Folder),
+        Action::SearchFurther(url) => repo.tree(url).map(Fetched::Tree),
+        Action::Read(entry) | Action::RunSeriesStep(entry) => repo
+            .read(&entry.url)
+            .map(|code| Fetched::File(Arc::new(code))),
     }
 }
 

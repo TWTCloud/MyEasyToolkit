@@ -331,7 +331,12 @@ impl App {
         if self.loading.is_some() {
             return match key.code {
                 KeyCode::Esc => self.escape_loading(),
-                KeyCode::Char('q') if self.overlays.is_empty() && self.series.is_none() => {
+                // In the search field, `q` is a letter typed too early.
+                KeyCode::Char('q')
+                    if self.overlays.is_empty()
+                        && self.series.is_none()
+                        && self.focus != Focus::Search =>
+                {
                     self.loading = None;
                     self.ask_to_quit();
                 }
@@ -478,9 +483,7 @@ impl App {
         match key.code {
             KeyCode::Esc => self.clear_search(),
             KeyCode::Enter => {
-                if self.highlighted().is_some() {
-                    self.open_highlighted();
-                }
+                self.open_highlighted();
             }
             KeyCode::Tab => self.focus(Focus::List),
             KeyCode::BackTab => self.focus(Focus::Path),
