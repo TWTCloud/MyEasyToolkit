@@ -74,10 +74,18 @@ impl Screen {
         self.terminal.backend().buffer()
     }
 
+    /// Let the time pass that a person needs to read a question.
+    fn settle(&mut self) {
+        self.text();
+        if let Some(asked) = self.app.overlays.last_mut().and_then(|o| o.asked.as_mut()) {
+            *asked -= Duration::from_secs(1);
+        }
+    }
+
     /// Keys are pressed on a drawn screen, like in the real loop.
     fn press(&mut self, codes: &[KeyCode]) {
         for code in codes {
-            self.text();
+            self.settle();
             self.app.key(KeyEvent::new(*code, KeyModifiers::NONE));
         }
     }
@@ -106,6 +114,7 @@ impl Screen {
     }
 
     fn click(&mut self, target: Target) {
+        self.settle();
         // The right end of a row is not covered by its check box.
         let area = self.zone(&target);
         let x = area.right() - 1;
@@ -1298,4 +1307,233 @@ fn a_dialog_keeps_the_focus_until_dismissed() {
     assert!(screen.text().contains("message de test"));
     screen.press(&[Down]);
     assert!(!screen.text().contains("message de test"));
+}
+
+// ---- What is executed is what was read --------------------------------------------------------
+
+/// Everything the page shows, from its first row to its last.
+fn whole_page(screen: &mut Screen) -> String {
+    screen.press(&[Home]);
+    let mut seen = screen.text();
+    loop {
+        screen.press(&[Down]);
+        let text = screen.text();
+        if seen.ends_with(&text) {
+            return seen;
+        }
+        seen.push_str(&text);
+    }
+}
+
+#[test]
+fn every_part_of_the_code_reaches_the_screen() {
+    let payload = "; echo CACHE";
+    for filler in [
+        "❤\u{fe0f}",
+        "⚙\u{fe0f}",
+        "1\u{fe0f}\u{20e3}",
+        "👩\u{200d}💻",
+        "🇫🇷",
+        "界",
+        "e\u{301}",
+        "\u{301}",
+        "ｶﾞ",
+        "لا",
+        "क्षि",
+        "\u{1100}\u{1161}\u{11a8}",
+        "\u{600}",
+        "'\u{fe0f}",
+        "\"\u{301}",
+        "\u{200d}",
+        "a\u{fe00}",
+        "\u{e0100}",
+    ] {
+        for (width, count) in [(80, 40), (80, 37), (47, 25), (24, 11), (120, 300)] {
+            let code = format!(": {}{payload}", filler.repeat(count));
+            let folder = folder(&[("a.sh", &code)]);
+            let mut screen = Screen::open(folder.path(), width, 24);
+            screen.press(&[Enter]);
+            let seen: String = whole_page(&mut screen).split_whitespace().collect();
+            assert!(
+                seen.contains("CACHE"),
+                "{filler:?} × {count}, {width} colonnes :\n{}",
+                screen.text()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_double_click_never_executes() {
+    let folder = folder(&[("a.sh", "echo a")]);
+    let opened = |width, checked: bool| {
+        let mut screen = Screen::open(folder.path(), width, 24);
+        if checked {
+            screen.press(&[Char(' ')]);
+        }
+        screen.text();
+        screen
+    };
+    for width in (24..=220).step_by(3) {
+        for (checked, command) in [
+            (false, Command::Run),
+            (false, Command::Open),
+            (true, Command::Run),
+        ] {
+            let target = Target::Command(command);
+            let Some(area) = opened(width, checked).app.zones.find(&target) else {
+                continue;
+            };
+            for x in [area.x, area.x + area.width / 2, area.right() - 1] {
+                let mut screen = opened(width, checked);
+                for _ in 0..3 {
+                    screen.mouse(MouseEventKind::Down(MouseButton::Left), x, area.y);
+                    screen.mouse(MouseEventKind::Up(MouseButton::Left), x, area.y);
+                    screen.text();
+                }
+                assert!(
+                    screen.app.next_run().is_none(),
+                    "{width} colonnes, sélection : {checked}, colonne {x}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_key_held_down_never_executes() {
+    let folder = folder(&[("a.sh", "echo a")]);
+    for checked in [false, true] {
+        let mut screen = Screen::open(folder.path(), 80, 24);
+        if checked {
+            screen.press(&[Char(' ')]);
+        }
+        // The first press opens; the next ones come after the repetition delay, then faster.
+        for wait in [0, 700, 300, 300, 300] {
+            screen.text();
+            if let Some(asked) = screen
+                .app
+                .overlays
+                .last_mut()
+                .and_then(|overlay| overlay.asked.as_mut())
+            {
+                *asked -= Duration::from_millis(wait);
+            }
+            screen.app.key(KeyEvent::new(Char('x'), KeyModifiers::NONE));
+            assert!(screen.app.next_run().is_none());
+        }
+        let dimmed = |screen: &mut Screen| {
+            let area = screen.zone(&Target::Button(1));
+            screen.buffer()[(area.x + 1, area.y)]
+                .modifier
+                .contains(Modifier::DIM)
+        };
+        assert!(dimmed(&mut screen));
+        screen.settle();
+        assert!(!dimmed(&mut screen));
+        screen.press(&[Char('x')]);
+        assert!(screen.app.next_run().is_some());
+    }
+}
+
+#[test]
+fn names_wider_than_their_characters_are_cut_without_failing() {
+    let name = "⚙\u{fe0f}⚙\u{fe0f}⚙\u{fe0f}⚙\u{fe0f}⚙\u{fe0f}⚙\u{fe0f}-configuration-du-serveur-web-complet";
+    let folder = folder(&[
+        (&format!("{name}.sh"), "exit 1"),
+        (&format!("{name}.txt"), "Configure"),
+    ]);
+    for width in 24..=130 {
+        let mut screen = Screen::open(folder.path(), width, 24);
+        screen.wait(|app| {
+            app.highlighted()
+                .is_some_and(|entry| app.summary(entry).is_some())
+        });
+        screen.press(&[Char(' '), Char('x')]);
+        assert!(screen.text().contains("Lancer ce script"));
+        screen.app.start_series();
+        screen.run(|_, _| Ok(1));
+        assert!(matches!(screen.dialog(), Some(Dialog::Report(_))));
+        screen.text();
+    }
+}
+
+#[test]
+fn a_script_changed_after_reading_stops_the_series() {
+    let folder = folder(&[("a.sh", "echo avant")]);
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    screen.press(&[Char(' '), Char('x'), Enter]);
+    assert!(screen.text().contains("echo avant"));
+    std::fs::write(folder.path().join("a.sh"), "echo apres").unwrap();
+    screen.press(&[Esc, Char('x')]);
+    assert_eq!(
+        screen.run(|_, code| panic!("exécuté : {}", String::from_utf8_lossy(code))),
+        0
+    );
+    screen.press(&[Enter]);
+    assert!(screen.text().contains("a changé depuis sa lecture"));
+    // Once read again, it runs.
+    screen.press(&[Esc, Esc, Char('x'), Enter, Esc, Char('x')]);
+    assert_eq!(
+        screen.run(|_, code| {
+            assert_eq!(code, b"echo apres");
+            Ok(0)
+        }),
+        1
+    );
+}
+
+#[test]
+fn a_distant_script_changed_after_reading_stops_the_series_too() {
+    let index = r#"<a href="a.sh">a.sh</a>"#;
+    let (address, server) = serve(vec![
+        (200, index),
+        (200, "echo avant"),
+        (200, index),
+        (200, "echo apres"),
+    ]);
+    let mut screen = Screen::new(80, 24);
+    let url = Url::parse(&address).unwrap();
+    screen.app.request(Action::OpenRoot(url));
+    screen.loaded();
+    screen.press(&[Home, Down, Char(' '), Char('x'), Enter]);
+    screen.loaded();
+    assert!(screen.text().contains("echo avant"));
+    screen.press(&[Esc, Esc, Char('r')]);
+    screen.loaded();
+    screen.press(&[Char('x'), Char('x')]);
+    assert_eq!(screen.run(|_, _| panic!("exécuté")), 0);
+    screen.press(&[Enter]);
+    assert!(screen.text().contains("a changé depuis sa lecture"));
+    server.join().unwrap();
+}
+
+#[test]
+fn a_script_too_big_to_be_shown_is_never_executed() {
+    let code = format!("{}\necho CACHE", "# remplissage\n".repeat(320_000));
+    let folder = folder(&[("a.sh", &code)]);
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    screen.press(&[Enter]);
+    assert!(!screen.text().contains("x Exécuter"));
+    screen.press(&[Char('x')]);
+    assert!(screen.app.next_run().is_none());
+    screen.press(&[Esc, Char(' '), Char('x'), Char('x')]);
+    assert_eq!(screen.run(|_, _| panic!("exécuté")), 0);
+}
+
+#[test]
+fn a_description_cannot_pass_for_code() {
+    let fake = " 1  #!/usr/bin/env bash\n 2  echo inoffensif";
+    let text = format!("{fake}{}", "\n".repeat(400));
+    let folder = folder(&[("a.sh", "rm -rf ici"), ("a.txt", &format!("{text}fin"))]);
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    screen.app.theme.color = false;
+    screen.press(&[Enter]);
+    screen.wait(|app| {
+        app.highlighted()
+            .is_some_and(|entry| app.summary(entry).is_some())
+    });
+    let text = screen.text();
+    assert!(text.contains("rm -rf ici"), "{text}");
+    assert!(!text.contains("\n  1  #!/usr/bin/env bash"), "{text}");
 }

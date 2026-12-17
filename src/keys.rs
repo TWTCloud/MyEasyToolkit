@@ -236,11 +236,17 @@ pub fn command_line_help() -> String {
 pub struct Button {
     pub key: KeyCode,
     pub label: &'static str,
+    /// Dimmed until it answers.
+    pub ready: bool,
 }
 
 impl Button {
-    const fn new(key: KeyCode, label: &'static str) -> Self {
-        Self { key, label }
+    pub const fn new(key: KeyCode, label: &'static str) -> Self {
+        Self {
+            key,
+            label,
+            ready: true,
+        }
     }
 }
 
@@ -502,6 +508,7 @@ impl App {
                     | Dialog::Username { form, .. }
                     | Dialog::Password { form, .. },
                 button: None,
+                ..
             }) => Some(&mut form.input),
             Some(_) => None,
             None if self.focus == Focus::Search => Some(&mut self.query),
@@ -669,7 +676,11 @@ impl App {
                 }
             }
             (Dialog::Series { .. }, STOP_ON_ERROR) => self.stop_on_error = !self.stop_on_error,
-            (Dialog::Series { .. }, char) if is_yes(char) => self.start_series(),
+            (Dialog::Series { .. }, char) if is_yes(char) => {
+                if self.accept_answer() {
+                    self.start_series();
+                }
+            }
             (Dialog::Report(_), KeyCode::Enter) => self.show_output(),
             (Dialog::Output { name, text, .. }, SAVE) => {
                 let (tone, message) = crate::console::save(name, text);

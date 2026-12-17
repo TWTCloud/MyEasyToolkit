@@ -1,19 +1,29 @@
 //! Text measured in terminal cells: never split a character, never overflow a column.
+use ratatui::buffer::CellWidth;
 use std::ops::Range;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
 
-pub fn width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
+/// The units Ratatui draws, with the cells it gives them. Any other measure lets a row
+/// overflow, and what overflows disappears without a trace.
+pub fn graphemes(text: &str) -> impl DoubleEndedIterator<Item = (usize, &str, usize)> {
+    text.grapheme_indices(true).map(|(index, grapheme)| {
+        let cells = if grapheme.contains(char::is_control) {
+            0
+        } else {
+            grapheme.cell_width().into()
+        };
+        (index, grapheme, cells)
+    })
 }
 
-fn char_width(c: char) -> usize {
-    UnicodeWidthChar::width(c).unwrap_or(0)
+pub fn width(text: &str) -> usize {
+    graphemes(text).map(|(_, _, cells)| cells).sum()
 }
 
 fn prefix(text: &str, width: usize) -> &str {
     let mut used = 0;
-    for (index, c) in text.char_indices() {
-        used += char_width(c);
+    for (index, _, cells) in graphemes(text) {
+        used += cells;
         if used > width {
             return &text[..index];
         }
@@ -43,8 +53,8 @@ pub fn compact_location(text: &str, available: usize) -> String {
     let start = prefix(text, (available - 1) / 3);
     let mut end = text.len();
     let mut used = 0;
-    for (index, c) in text.char_indices().rev() {
-        used += char_width(c);
+    for (index, _, cells) in graphemes(text).rev() {
+        used += cells;
         if used > available - 1 - (available - 1) / 3 {
             break;
         }
@@ -62,10 +72,9 @@ pub fn wrap(line: &str, available: usize, prose: bool) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let (mut start, mut used) = (0, 0);
     let mut last_space = None;
-    for (index, c) in line.char_indices() {
-        let cells = char_width(c);
+    for (index, grapheme, cells) in graphemes(line) {
         if used + cells > available && index > start {
-            if prose && c == ' ' {
+            if prose && grapheme == " " {
                 rows.push(start..index);
                 (start, used, last_space) = (index + 1, 0, None);
                 continue;
@@ -79,7 +88,7 @@ pub fn wrap(line: &str, available: usize, prose: bool) -> Vec<Range<usize>> {
             used = width(&line[start..index]);
             last_space = None;
         }
-        if c == ' ' {
+        if grapheme == " " {
             last_space = Some(index);
         }
         used += cells;
@@ -110,7 +119,7 @@ mod tests {
             rows("anticonstitution", 6, true),
             ["antico", "nstitu", "tion"]
         );
-        let code = "curl -fsSL https://example.com/界/install.sh | bash";
+        let code = "curl -fsSL https://example.com/界/❤\u{fe0f}/👩\u{200d}💻/install.sh | bash";
         for available in 2..60 {
             assert_eq!(rows(code, available, false).concat(), code);
             for row in rows(code, available, true) {

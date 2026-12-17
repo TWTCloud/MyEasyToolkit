@@ -366,22 +366,10 @@ impl State<'_> {
             return Vec::new();
         }
         vec![
-            Button {
-                key: KeyCode::Enter,
-                label: t.go_back,
-            },
-            Button {
-                key: RERUN,
-                label: t.rerun,
-            },
-            Button {
-                key: SAVE,
-                label: t.save_output,
-            },
-            Button {
-                key: KeyCode::PageUp,
-                label: t.history,
-            },
+            Button::new(KeyCode::Enter, t.go_back),
+            Button::new(RERUN, t.rerun),
+            Button::new(SAVE, t.save_output),
+            Button::new(KeyCode::PageUp, t.history),
         ]
     }
 }

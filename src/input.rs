@@ -1,5 +1,5 @@
+use crate::cells::{self, graphemes};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Default)]
 pub struct Input {
@@ -72,35 +72,24 @@ impl Input {
 
     pub fn click(&mut self, width: usize, column: usize, secret: bool) {
         let (visible, _) = self.visible(width, secret);
-        let skipped = if secret {
-            self.text
-                .chars()
-                .count()
-                .saturating_sub(visible.chars().count())
-        } else {
-            self.text.len().saturating_sub(visible.len())
-        };
-        let start = if secret {
-            self.text
+        if secret {
+            // One bullet per character, whatever its width.
+            let count = self.text.chars().count() - visible.chars().count() + column;
+            self.cursor = self
+                .text
                 .char_indices()
-                .nth(skipped)
-                .map_or(self.text.len(), |(i, _)| i)
-        } else {
-            skipped
-        };
+                .nth(count)
+                .map_or(self.text.len(), |(index, _)| index);
+            return;
+        }
+        self.cursor = self.text.len() - visible.len();
         let mut position = 0;
-        self.cursor = start;
-        for c in self.text[start..].chars() {
-            let cell_width = if secret {
-                1
-            } else {
-                UnicodeWidthChar::width(c).unwrap_or(0)
-            };
-            if position + cell_width > column {
+        for (_, grapheme, cells) in graphemes(&visible) {
+            position += cells;
+            if position > column {
                 break;
             }
-            position += cell_width;
-            self.cursor += c.len_utf8();
+            self.cursor += grapheme.len();
         }
     }
 
@@ -118,16 +107,16 @@ impl Input {
         let caret = if secret {
             before.chars().count()
         } else {
-            UnicodeWidthStr::width(before)
+            cells::width(before)
         };
         let mut skipped = 0;
         let mut start = 0;
-        for (index, c) in display.char_indices() {
+        for (index, grapheme, cells) in graphemes(&display) {
             if caret.saturating_sub(skipped) < width {
                 break;
             }
-            skipped += UnicodeWidthChar::width(c).unwrap_or(0);
-            start = index + c.len_utf8();
+            skipped += cells;
+            start = index + grapheme.len();
         }
         (
             display[start..].to_owned(),

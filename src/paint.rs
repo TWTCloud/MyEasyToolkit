@@ -1,7 +1,7 @@
 //! Drawing helpers shared by the browser and the console. A piece of text that can be clicked
 //! carries its target: the zone is the cells it really occupies.
 use crate::{
-    cells::width,
+    cells::{graphemes, width},
     keys::Button,
     mouse::{Target, Zones},
     texts::t,
@@ -33,6 +33,19 @@ impl Piece {
         self.target = Some(target);
         self
     }
+}
+
+/// Text whose style depends on the position, without parting an accent from its letter.
+pub fn styled(text: &str, style: impl Fn(usize) -> Style) -> Vec<Piece> {
+    let mut pieces: Vec<Piece> = Vec::new();
+    for (index, grapheme, _) in graphemes(text) {
+        let style = style(index);
+        match pieces.last_mut() {
+            Some(last) if last.style == style => last.text.push_str(grapheme),
+            _ => pieces.push(piece(grapheme, style)),
+        }
+    }
+    pieces
 }
 
 pub fn pieces_width(pieces: &[Piece]) -> usize {
@@ -143,6 +156,8 @@ impl<'a, 'b> Painter<'a, 'b> {
         {
             let (key_style, style) = if focused == Some(index) {
                 (self.theme.focused(), self.theme.focused())
+            } else if !button.ready {
+                (self.theme.dim(), self.theme.dim())
             } else {
                 (self.theme.accent(), Style::new())
             };

@@ -3,7 +3,7 @@ use crate::{
     app::{App, Contents, Dialog, Form, Overlay, Report, Sheet, StepResult, Tone},
     cells::{compact_location, truncate, width, wrap},
     code::{Line, Reader},
-    keys::{buttons, Button, HELP},
+    keys::{buttons, Button, EXECUTE, HELP},
     location::location_label,
     mouse::Target,
     paint::{button_rows, key_label, piece, pieces_width, Painter, Piece},
@@ -18,6 +18,8 @@ use ratatui::{
     widgets::{Block, Borders},
 };
 
+use std::time::Instant;
+
 const BOX_WIDTH: u16 = 68;
 
 pub fn draw(painter: &mut Painter, app: &mut App) {
@@ -26,7 +28,11 @@ pub fn draw(painter: &mut Painter, app: &mut App) {
     let Some(mut overlay) = app.overlays.pop() else {
         return;
     };
-    let buttons = buttons(app, &overlay.dialog);
+    let mut buttons = buttons(app, &overlay.dialog);
+    if let Some(button) = buttons.iter_mut().find(|button| button.key == EXECUTE) {
+        overlay.asked.get_or_insert_with(Instant::now);
+        button.ready = overlay.answerable();
+    }
     let footer = Footer {
         question: None,
         buttons: &buttons,
@@ -217,8 +223,8 @@ fn draw_sheet(painter: &mut Painter, app: &App, sheet: &mut Sheet, mut footer: F
             page.warnings.push(t.hidden_characters.to_owned());
         }
         if code.truncated() {
-            page.warnings
-                .push((t.code_truncated)(code.bytes.len() as u64));
+            let Problem { cause, advice } = (t.code_truncated)(code.bytes.len() as u64);
+            page.warnings.push(format!("{cause} {advice}"));
         }
         if let Some(missing) = app.missing_shell(sheet) {
             let Problem { cause, advice } = (t.shell_missing)(missing);
@@ -319,7 +325,7 @@ fn draw_series(painter: &mut Painter, app: &App, cursor: usize, footer: Footer) 
     draw_rows(painter, body, cursor, count, active, |index| {
         let entry = &app.selection[index];
         let name = truncate(&entry.name, name_width);
-        let padding = " ".repeat(name_width - width(&name) + 2);
+        let padding = " ".repeat(name_width.saturating_sub(width(&name)) + 2);
         let kind = shell(entry).map_or("", t.shell);
         let used = 5 + name_width + 2 + 12;
         let room = usize::from(body.width).saturating_sub(used);
@@ -374,7 +380,7 @@ fn draw_report(painter: &mut Painter, app: &App, report: &Report, footer: Footer
             StepResult::NotRun => ("-", theme.dim(), t.not_run.to_owned()),
         };
         let name = truncate(&step.entry.name, name_width);
-        let padding = " ".repeat(name_width - width(&name) + 2);
+        let padding = " ".repeat(name_width.saturating_sub(width(&name)) + 2);
         vec![
             piece(format!("{glyph} "), style),
             piece(format!("{:>2}  ", index + 1), theme.dim()),

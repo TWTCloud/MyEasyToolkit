@@ -132,6 +132,19 @@ pub enum Dialog {
 pub struct Overlay {
     pub dialog: Dialog,
     pub button: Option<usize>,
+    /// Since when the question to run is on screen, or was last answered too early.
+    pub asked: Option<Instant>,
+}
+
+/// Longer than a double click, and than the time before a key held down repeats itself.
+const ANSWER_DELAY: Duration = Duration::from_millis(800);
+
+impl Overlay {
+    /// The gesture that opens a question must not answer it as well.
+    pub fn answerable(&self) -> bool {
+        self.asked
+            .is_some_and(|asked| asked.elapsed() >= ANSWER_DELAY)
+    }
 }
 
 pub enum StepResult {
@@ -213,6 +226,8 @@ pub struct App {
 
     listings: HashMap<Url, Vec<Entry>>,
     codes: HashMap<Url, Arc<Code>>,
+    /// Each script as it was last shown for reading: a series runs nothing else.
+    last_read: HashMap<Url, Arc<Code>>,
     last_addresses: HashMap<&'static str, String>,
     descriptions: HashMap<Url, Result<String, String>>,
     loader: description::Loader,
@@ -259,6 +274,7 @@ impl App {
             preview: None,
             listings: HashMap::new(),
             codes: HashMap::new(),
+            last_read: HashMap::new(),
             last_addresses: HashMap::new(),
             descriptions: HashMap::new(),
             loader: description::Loader::new(),
@@ -644,6 +660,7 @@ impl App {
         let Some(Overlay {
             dialog: Dialog::Address { source, form },
             button,
+            ..
         }) = self.overlays.last_mut()
         else {
             return;
@@ -855,8 +872,18 @@ impl App {
     }
 
     fn show_code(&mut self, url: &Url, contents: Contents) {
-        if let Some(sheet) = self.sheet().filter(|sheet| sheet.entry.url == *url) {
-            sheet.contents = contents;
+        if let Contents::Ready(code) = &contents {
+            self.last_read.insert(url.clone(), code.clone());
+        }
+        for overlay in &mut self.overlays {
+            match &mut overlay.dialog {
+                Dialog::Script(sheet) if sheet.entry.url == *url => {
+                    sheet.contents = contents;
+                    overlay.asked = None;
+                    break;
+                }
+                _ => {}
+            }
         }
         self.fill_sheet();
     }
@@ -900,7 +927,9 @@ impl App {
     pub fn runnable(&self, sheet: &Sheet) -> Option<Arc<Code>> {
         match &sheet.contents {
             Contents::Ready(code)
-                if !sheet.in_series && self.interpreters.supports(&sheet.entry) =>
+                if !sheet.in_series
+                    && !code.truncated()
+                    && self.interpreters.supports(&sheet.entry) =>
             {
                 Some(code.clone())
             }
@@ -922,6 +951,9 @@ impl App {
             return;
         };
         let entry = sheet.entry.clone();
+        if !self.accept_answer() {
+            return;
+        }
         // A local script runs from its own file: what was read must still be there.
         if entry.url.scheme() == "file" {
             match self.repo.read(&entry.url) {
@@ -979,6 +1011,17 @@ impl App {
         }
     }
 
+    /// An answer that comes too early is ignored, and the wait starts again.
+    pub fn accept_answer(&mut self) -> bool {
+        self.overlays.last_mut().is_some_and(|overlay| {
+            let accepted = overlay.answerable();
+            if !accepted {
+                overlay.asked = Some(Instant::now());
+            }
+            accepted
+        })
+    }
+
     pub fn start_series(&mut self) {
         self.overlays.pop();
         if !self.selection.is_empty() {
@@ -1006,6 +1049,18 @@ impl App {
     }
 
     fn start_series_step(&mut self, entry: Entry, code: Arc<Code>) {
+        let read = self.last_read.get(&entry.url);
+        let refusal = if code.truncated() {
+            Some((t().code_truncated)(code.bytes.len() as u64))
+        } else if read.is_some_and(|read| *read != code) {
+            Some(t().changed_before_series.problem())
+        } else {
+            None
+        };
+        if let Some(problem) = refusal {
+            let result = StepResult::NotStarted(problem);
+            return self.end_series_step(entry, result, Duration::ZERO, String::new());
+        }
         if let Some(series) = &self.series {
             self.run = Some(Run {
                 entry,
@@ -1157,7 +1212,11 @@ impl App {
             | Dialog::Report(_) => None,
             _ => Some(0),
         };
-        self.overlays.push(Overlay { dialog, button });
+        self.overlays.push(Overlay {
+            dialog,
+            button,
+            asked: None,
+        });
     }
 
     pub fn ask_to_quit(&mut self) {

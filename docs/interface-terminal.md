@@ -18,7 +18,8 @@ La liste est la zone principale : une ligne par élément, sans cadre.
 
 - En 80 × 24, la liste garde 18 lignes. Dans une fenêtre plus petite, les lignes les moins utiles disparaissent d’abord.
 - Lire demande de la place : code, sortie, série et aide occupent tout l’écran. Une fenêtre centrée sert aux saisies et aux questions courtes.
-- Un nom se coupe à la fin, un chemin au milieu. Une ligne de code ne se coupe jamais : elle continue à la ligne suivante.
+- Un nom se coupe à la fin, un chemin au milieu. Une ligne de code ne se coupe jamais : elle continue à la ligne suivante. Tout texte se mesure avec `cells`, par graphème comme Ratatui : une autre mesure ferait disparaître la fin de la ligne.
+- La description porte une barre à gauche, pour ne jamais passer pour du code.
 
 ## Grammaire des commandes
 
@@ -26,6 +27,7 @@ La liste est la zone principale : une ligne par élément, sans cadre.
 - Toute commande écrite à l’écran est cliquable, sauf les simples rappels de flèches ; toute action à la souris existe au clavier.
 - `Échap` annule ou revient en arrière, et ne quitte jamais. `q` quitte.
 - Dans une fenêtre, le retour vient en premier et reçoit le focus. `Entrée` seule ne doit jamais exécuter un script ni faire perdre un travail.
+- Le geste qui ouvre une question ne peut pas y répondre : « Exécuter » reste atténué 0,8 s, et toute réponse trop rapide relance ce délai.
 - Un raccourci se déclare une seule fois, dans les tables de `src/keys.rs` : la barre, l’aide `?` et `--help` en découlent.
 
 ## Couleurs et symboles

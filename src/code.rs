@@ -1,5 +1,8 @@
 //! Script contents prepared for reading: nothing the interpreter would run may be hidden.
-use crate::{cells::wrap, script::Shell};
+use crate::{
+    cells::{graphemes, width, wrap},
+    script::Shell,
+};
 use std::ops::Range;
 
 /// Stands for characters that would be invisible or would reorder the text around them.
@@ -36,29 +39,74 @@ impl Code {
     }
 }
 
+/// Longer units exist only to hide something: the widest emoji families stay below.
+const MAX_CHARACTERS: usize = 16;
+const MAX_CELLS: usize = 8;
+
 fn visible(line: &str, hidden: &mut bool) -> String {
     let mut output = String::with_capacity(line.len());
-    for c in line.chars() {
-        match c {
-            '\t' => output.push_str("    "),
-            c if c.is_control() || is_invisible(c) => {
-                *hidden = true;
-                output.push(HIDDEN_MARK);
-            }
-            c => output.push(c),
+    for (_, grapheme, cells) in graphemes(line) {
+        if grapheme == "\t" {
+            output.push_str("    ");
+            continue;
+        }
+        let characters: Vec<char> = grapheme.chars().collect();
+        // Ratatui skips what fills no cell, and what does not fit in the row.
+        let fits = (1..=MAX_CELLS).contains(&cells) && characters.len() <= MAX_CHARACTERS;
+        let shown = |index: usize| {
+            let previous = index.checked_sub(1).map(|index| characters[index]);
+            is_shown(
+                previous,
+                characters[index],
+                characters.get(index + 1).copied(),
+            )
+        };
+        if fits && (0..characters.len()).all(shown) {
+            output.push_str(grapheme);
+            continue;
+        }
+        *hidden = true;
+        for c in characters {
+            // Once parted from its neighbors, a character must be visible on its own.
+            let alone = fits && !c.is_control() && !is_invisible(c) && char_width(c) > 0;
+            output.push(if alone { c } else { HIDDEN_MARK });
         }
     }
     output
 }
 
-/// Format characters, blank letters and separators that a terminal shows as nothing.
-/// The joiner U+200D is left out: emoji need it.
+/// Selectors and joiners show nothing by themselves: only an emoji justifies them.
+fn is_shown(previous: Option<char>, c: char, next: Option<char>) -> bool {
+    match c {
+        '\u{fe0e}' | '\u{fe0f}' => previous.is_some_and(|previous| {
+            let keycap = previous.is_ascii_digit() || previous == '#' || previous == '*';
+            is_emoji(previous) || keycap && next == Some('\u{20e3}')
+        }),
+        '\u{200d}' => {
+            previous.is_some_and(|previous| previous == '\u{fe0f}' || is_emoji(previous))
+                && next.is_some_and(is_emoji)
+        }
+        c => !c.is_control() && !is_invisible(c),
+    }
+}
+
+fn char_width(c: char) -> usize {
+    width(c.encode_utf8(&mut [0; 4]))
+}
+
+fn is_emoji(c: char) -> bool {
+    let cells = char_width(c);
+    !c.is_ascii() && (width(&format!("{c}\u{fe0f}")) > cells || cells == 2 && !c.is_alphanumeric())
+}
+
+/// Unicode's default ignorable characters, separators and annotation marks.
 fn is_invisible(c: char) -> bool {
     matches!(c,
-        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{180e}'
-        | '\u{200b}'..='\u{200c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-        | '\u{e0000}'..='\u{e007f}')
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +214,7 @@ fn variable(text: &str) -> usize {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
+    /// Text of the author, marked with a bar so that it never passes for code.
     Prose(String),
     /// A numbered line of code.
     Code(usize, String),
@@ -181,6 +230,9 @@ impl Line {
     }
 }
 
+/// Cells taken by the bar of the prose.
+const BAR: usize = 2;
+
 /// The description comes first, then the code, in a single scrolling page.
 pub fn page(description: Option<&str>, code: Option<&Code>) -> Vec<Line> {
     let mut lines: Vec<Line> = description
@@ -190,7 +242,7 @@ pub fn page(description: Option<&str>, code: Option<&Code>) -> Vec<Line> {
         .collect();
     if let Some(code) = code {
         if !lines.is_empty() {
-            lines.push(Line::Prose(String::new()));
+            lines.push(Line::Output(String::new()));
         }
         lines.extend(
             code.lines
@@ -243,7 +295,7 @@ impl Reader {
                 .flat_map(|(index, line)| {
                     let (available, prose) = match line {
                         Line::Code(..) => (width.saturating_sub(gutter), false),
-                        Line::Prose(_) => (width, true),
+                        Line::Prose(_) => (width.saturating_sub(BAR), true),
                         Line::Output(_) => (width, false),
                     };
                     wrap(line.text(), available, prose)
@@ -295,8 +347,60 @@ mod tests {
             assert!(code.hidden_characters, "{c:?}");
             assert_eq!(code.lines, ["rm\u{fffd} -rf"], "{c:?}");
         }
-        for text in ["écho 👩\u{200d}💻", "echo 界 e\u{301}"] {
-            assert!(!Code::new(text.into(), 0).hidden_characters, "{text}");
+        for text in [
+            "écho 👩\u{200d}💻 ❤\u{fe0f}\u{200d}🔥 🤷🏻\u{200d}♂\u{fe0f}",
+            "echo 界 e\u{301} ℹ\u{fe0f} ✔\u{fe0f} ⚠\u{fe0e} ⭐\u{fe0f} 1\u{fe0f}\u{20e3} 🇫🇷 ©",
+            "echo हिन्दी العربية 한국어 ﾊﾟ",
+        ] {
+            let code = Code::new(text.into(), 0);
+            assert!(!code.hidden_characters, "{:?}", code.lines);
+            assert_eq!(code.lines, [text]);
+        }
+    }
+
+    #[test]
+    fn selectors_and_joiners_are_reported_outside_emoji() {
+        for text in [
+            "rm\u{fe0f}",
+            "1\u{fe0f}",
+            "rm\u{200d} x",
+            "👩\u{200d}",
+            "👩\u{fe0f}\u{fe0f}",
+            "e\u{301}\u{fe0f}",
+            "\u{301}",
+            "界\u{e0100}",
+            "\u{1161}",
+            "\u{600}\u{600}a\u{fe00}",
+        ] {
+            assert!(Code::new(text.into(), 0).hidden_characters, "{text:?}");
+        }
+        let heavy = format!("e{}", "\u{301}".repeat(60));
+        assert!(Code::new(heavy.into(), 0).hidden_characters);
+    }
+
+    #[test]
+    fn nothing_in_a_prepared_line_can_be_skipped_when_drawn() {
+        let characters: Vec<char> = "a 1'\"\t\r\u{0}\u{301}\u{200d}\u{fe0f}\u{fe00}\u{20e3}👩💻❤🏻🇫🇷界ｶﾞ\u{1100}\u{1161}\u{11a8}क\u{94d}ष\u{93f}\u{600}\u{e0041}\u{feff}لا\u{fffd}"
+            .chars()
+            .collect();
+        let mut seed: u64 = 7;
+        for _ in 0..20_000 {
+            let line: String = (0..12)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    characters[(seed % characters.len() as u64) as usize]
+                })
+                .collect();
+            let code = Code::new(line.clone().into_bytes(), 0);
+            // A mark may become the base of the accents that follow it, hence one more cell.
+            for shown in &code.lines {
+                assert!(
+                    graphemes(shown).all(|(_, _, cells)| (1..=MAX_CELLS + 1).contains(&cells)),
+                    "{line:?} → {shown:?}"
+                );
+            }
         }
     }
 
@@ -352,8 +456,8 @@ mod tests {
     fn the_reader_shows_every_line_and_stops_at_the_end() {
         let code = Code::new(b"echo 1234567890\necho 2".to_vec(), 22);
         let mut reader = Reader::new(page(Some("Une description"), Some(&code)));
-        reader.resize(12, 3);
-        // Two rows of prose, a blank line, then code wrapped beside a four-cell gutter.
+        reader.resize(13, 3);
+        // Two rows of prose beside their bar, a blank line, then code beside a four-cell gutter.
         assert_eq!(reader.gutter(), 4);
         assert_eq!(reader.rows.len(), 2 + 1 + 2 + 1);
         reader.scroll_by(100);

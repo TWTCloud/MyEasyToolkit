@@ -80,7 +80,14 @@ pub fn clean(bytes: &[u8]) -> Result<String, &'static str> {
             output.push(c);
         }
     }
-    Ok(output.trim().to_string())
+    // Blank lines must not push the code out of sight.
+    let mut lines: Vec<&str> = Vec::new();
+    for line in output.trim().lines().map(str::trim_end) {
+        if !line.is_empty() || lines.last().is_some_and(|last| !last.is_empty()) {
+            lines.push(line);
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 pub enum Request {

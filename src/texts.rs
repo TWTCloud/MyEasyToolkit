@@ -103,7 +103,7 @@ pub struct Texts {
     pub loading_code: &'static str,
     pub read_code: fn(&str) -> String,
     pub code_summary: fn(Option<Shell>, u64, usize) -> String,
-    pub code_truncated: fn(u64) -> String,
+    pub code_truncated: fn(u64) -> Problem,
     pub hidden_characters: &'static str,
     pub empty_file: &'static str,
     pub run_question: &'static str,
@@ -111,6 +111,7 @@ pub struct Texts {
     pub shell: fn(Shell) -> &'static str,
     pub shell_missing: fn(Shell) -> Problem,
     pub changed_since_read: &'static str,
+    pub changed_before_series: Fixed,
     pub description_empty: &'static str,
     pub description_loading: &'static str,
     pub description_too_large: &'static str,
@@ -443,9 +444,9 @@ static FRENCH: Texts = Texts {
         format!("{kind}{} · {lines} ligne{}", size(bytes), plural(lines))
     },
     code_truncated: |shown| {
-        format!(
-            "Fichier volumineux : seuls les premiers {} sont affichés.",
-            size(shown)
+        problem(
+            format!("Fichier trop volumineux : seuls ses premiers {} peuvent être lus ici.", size(shown)),
+            "Vérifiez-le dans un éditeur, puis lancez-le depuis votre terminal.",
         )
     },
     hidden_characters: "Ce fichier contient des caractères invisibles, remplacés ici par \u{fffd}.",
@@ -467,6 +468,10 @@ static FRENCH: Texts = Texts {
         ),
     },
     changed_since_read: "Le script vient de changer : relisez-le avant de l’exécuter.",
+    changed_before_series: Fixed(
+        "Le script a changé depuis sa lecture.",
+        "Relisez-le depuis la vérification de la série, puis relancez.",
+    ),
     description_empty: "La description est vide.",
     description_loading: "Chargement de la description…",
     description_too_large: "Description trop volumineuse (32 Kio maximum).",

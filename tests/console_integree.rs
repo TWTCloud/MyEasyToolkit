@@ -76,12 +76,15 @@ fn check_interactive_failure(batch: bool) {
     };
     wait_for(filename);
     if batch {
-        writer.write_all(b" x").unwrap();
+        // Le second « x » arrive trop tôt pour être une réponse : il est ignoré.
+        writer.write_all(b" xx").unwrap();
         wait_for("Lancer ce script ?");
     } else {
         writer.write_all(b"\r").unwrap();
         wait_for("Exécuter ce script");
     }
+    // Une réponse n'est prise en compte qu'après le délai d'un double-clic.
+    thread::sleep(Duration::from_secs(1));
     writer.write_all(b"x").unwrap();
     // Le code affiché avant la confirmation contient aussi la question.
     wait_for("En cours");

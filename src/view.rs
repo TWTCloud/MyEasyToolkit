@@ -7,7 +7,7 @@ use crate::{
     keys::{actions, keys, Command},
     location::SOURCES,
     mouse::Target,
-    paint::{key_label, piece, pieces_width, Painter, Piece},
+    paint::{key_label, piece, pieces_width, styled, Painter, Piece},
     script::{shell, Shell},
     texts::t,
     theme::Theme,
@@ -391,7 +391,7 @@ fn draw_list(painter: &mut Painter, app: &mut App, area: Rect) {
                 if has_summaries {
                     if let Some(summary) = app.summary(entry) {
                         pieces.push(piece(
-                            " ".repeat(name_width - used + 2),
+                            " ".repeat(name_width.saturating_sub(used) + 2),
                             style(Style::new()),
                         ));
                         pieces.push(piece(
@@ -452,17 +452,10 @@ fn matched_name(name: &str, query: &str, style: Style, theme: Theme) -> Vec<Piec
             }
         }
     }
-    let mut pieces: Vec<Piece> = Vec::new();
-    let mut previous = None;
-    for (index, c) in name.char_indices() {
-        if previous != Some(marks[index]) {
-            let style = if marks[index] { theme.matched() } else { style };
-            pieces.push(piece("", style));
-            previous = Some(marks[index]);
-        }
-        pieces.last_mut().expect("a piece was pushed").text.push(c);
-    }
-    pieces
+    styled(
+        name,
+        |index| if marks[index] { theme.matched() } else { style },
+    )
 }
 
 fn draw_scrollbar(painter: &mut Painter, app: &App, area: Rect) {
@@ -611,25 +604,29 @@ pub fn draw_reader(painter: &mut Painter, reader: &mut Reader, area: Rect, shell
                 pieces.push(piece(label, theme.dim()));
                 match shell {
                     Some(shell) => {
-                        for (token_range, token) in tokens(text, shell) {
-                            let start = token_range.start.max(range.start);
-                            let end = token_range.end.min(range.end);
-                            if start < end {
-                                let style = match token {
-                                    Token::Plain => Style::new(),
-                                    Token::Comment => theme.comment(),
-                                    Token::Text => theme.string(),
-                                    Token::Keyword => theme.keyword(),
-                                    Token::Variable => theme.variable(),
-                                };
-                                pieces.push(piece(&text[start..end], style));
+                        let tokens = tokens(text, shell);
+                        pieces.extend(styled(&text[range.clone()], |index| {
+                            let index = range.start + index;
+                            let token = tokens.partition_point(|(token, _)| token.end <= index);
+                            match tokens[token].1 {
+                                Token::Plain => Style::new(),
+                                Token::Comment => theme.comment(),
+                                Token::Text => theme.string(),
+                                Token::Keyword => theme.keyword(),
+                                Token::Variable => theme.variable(),
                             }
-                        }
+                        }));
                     }
                     None => pieces.push(piece(&text[range.clone()], Style::new())),
                 }
             }
-            line => pieces.push(piece(&line.text()[range.clone()], Style::new())),
+            line => {
+                if matches!(line, Line::Prose(_)) {
+                    let bar = theme.border().vertical_left;
+                    pieces.push(piece(format!("{bar} "), theme.dim()));
+                }
+                pieces.push(piece(&line.text()[range.clone()], Style::new()));
+            }
         }
         painter.line(place, pieces);
     }
