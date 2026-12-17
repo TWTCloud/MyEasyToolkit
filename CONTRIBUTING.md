@@ -10,8 +10,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo run
 ```
 
-For terminal changes, include the operating system, terminal, and an example of the script source using test data. Update both README versions when changing shared installation or support instructions. Keep distribution and signing changes apart from routine documentation edits.
+For terminal changes, include the operating system, terminal, and an example of the script source using test data. Update both README versions when changing shared installation or support instructions. Update guides in both languages (`docs/usage.*.md`, `docs/mise-a-jour*.md`). Keep distribution and signing changes apart from routine documentation edits.
 
 ## Contribuer en français
 
-Ouvrez une issue ou une pull request en français ou en anglais. Lancez les commandes ci-dessus depuis la racine du dépôt avec Rust stable. Pour un changement d’interface, indiquez le système, le terminal et une source de scripts de test. Répercutez les changements d’installation et de support dans les deux README.
+Ouvrez une issue ou une pull request en français ou en anglais. Lancez les commandes ci-dessus depuis la racine du dépôt avec Rust stable. Pour un changement d’interface, indiquez le système, le terminal et une source de scripts de test. Répercutez les changements d’installation et de support dans les deux README, et ceux des guides dans leurs deux langues (`docs/usage.*.md`, `docs/mise-a-jour*.md`).

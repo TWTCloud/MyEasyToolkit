@@ -26,6 +26,6 @@ Le lanceur vérifie le dépôt signé, l’état et l’intégrité des deux paq
 curl -fsSL https://packages.myeasytoolkit.com/uninstall.sh | bash
 ```
 
-Dans un terminal interactif, vérifiez l’aperçu puis tapez `OUI` et `PURGER`. Le lanceur retire les deux paquets, la source et le trousseau dédiés et les résidus qu’il reconnaît, y compris lorsque les paquets ont déjà été retirés. Il conserve les données utilisateur et les fichiers dont il ne peut pas établir l’appartenance. En cas de montage, de lien ou d’usage partagé, il interrompt la purge pour laisser l’administrateur examiner le chemin indiqué.
+Dans un terminal interactif, vérifiez l’aperçu puis tapez `OUI` et `PURGER` (`YES` et `PURGE` si le terminal n’est pas en français). Le lanceur retire les deux paquets, la source et le trousseau dédiés et les résidus qu’il reconnaît, y compris lorsque les paquets ont déjà été retirés. Il conserve les données utilisateur et les fichiers dont il ne peut pas établir l’appartenance. En cas de montage, de lien ou d’usage partagé, il interrompt la purge pour laisser l’administrateur examiner le chemin indiqué.
 
 Après une interruption, relancez la même commande. Elle présente les actions restantes et demande à nouveau les deux confirmations. Le journal de reprise se trouve dans `/var/lib/myeasytoolkit-apt-removal.json`.

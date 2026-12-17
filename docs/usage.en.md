@@ -1,0 +1,114 @@
+# Using MyEasyToolkit
+
+[Version française](usage.fr.md)
+
+MyEasyToolkit browses folders of scripts in the terminal, shows their code, and runs them after confirmation. Everything works from the keyboard, and with the mouse when the terminal supports it.
+
+```bash
+myeasytoolkit
+myeasytoolkit https://github.com/community-scripts/ProxmoxVE
+```
+
+`myeasytoolkit update` updates the tool outside APT; see the [update guide](mise-a-jour.en.md). To open an HTTP host named `update`, give its full address: `https://update/`.
+
+Without an address, the tool opens the current folder. `myeasytoolkit --help` sums up the options and the shortcuts; `?` shows the same help inside the tool.
+
+## Choose a source
+
+The three sources are at the top of the screen. Click one, or use `1`, `2` and `3`:
+
+- **Local**: the folder you started the tool from. You can go up to the root of the disk.
+- **HTTP**: an Apache-style HTTP(S) file index. The prefilled address can be edited to use `http://` if needed.
+- **GitHub**: a public repository, for example `https://github.com/community-scripts/ProxmoxVE`, on its default branch. Private repositories and links to a branch or a subfolder are not supported. GitHub limits requests without an account to 60 per hour, and lists to 1,000 items.
+
+`o` changes the address of a remote repository. After an error, the address stays editable and the cause is shown.
+
+Loading never blocks the interface: an animation and the elapsed time show it, and `Esc` cancels it. A remote folder you already opened comes back without a new request; `r` refreshes it.
+
+## Find a script
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓` | Move through the list; it stops at both ends |
+| `PgUp` `PgDn` | Move by one page |
+| `Home` `End` | Go to the start or the end |
+| `Enter` or `→` | Open the folder, or read the script |
+| `←` or `Backspace` | Go up to the parent folder |
+| `/` | Search the folder, then further |
+| `t` | Show everything, or only compatible scripts |
+| `r` | Refresh |
+| `Tab` and `Shift+Tab` | Move from one area to the next; the arrows then choose an item in it |
+| `Esc` | Cancel, clear the search, or go back |
+| `q` | Quit; a confirmation is asked for if scripts are selected |
+| `Ctrl+C` | Quit without confirmation; while a script runs, interrupt it |
+
+The search filters the list as you type, on the names of the items in the open folder. Several words narrow the result, in any order. `Enter` opens the highlighted item, `Tab` moves to the list and keeps the filter, `Esc` clears the search without losing the item you found.
+
+The last line of the list offers to search further; when the folder gives no result, `Enter` is enough:
+
+- **Local**: the open folder and its subfolders. Hidden folders (such as `.git`) and links are not followed.
+- **GitHub**: the whole repository, in a single request, whichever folder is open.
+- **HTTP**: not offered, because every folder would have to be requested from the server.
+
+Each result then shows its path, which counts in the search: `vpn wire` or `vpn/wire` finds `network/vpn/wireguard.sh`. “Incomplete search”, at the bottom right, means that a folder could not be read or that a limit was reached: 50,000 items locally, GitHub's own limit for a very large repository.
+
+With the mouse, one click highlights a line and a second click opens it. The check box, the “..” line, each part of the path, the scroll bar and every command on screen can be clicked.
+
+By default, only folders and scripts whose interpreter is present are listed: Bash for `.sh`, PowerShell for `.ps1`. Hidden items are counted at the bottom right, with the reason. This filter checks that the interpreter is present, not that the commands of the script suit your system. `.htaccess` and `.htpasswd` always stay hidden.
+
+## Read, then run
+
+`Enter` opens a script on its code, with line numbers, size, interpreter and original address. Long lines continue on the next line so that nothing leaves the screen, and invisible characters that could mislead you are pointed out. From 100 columns, a preview also appears beside the list; the code of a remote script is only downloaded when you open it.
+
+`x` runs the script on screen. `Enter` goes back: pressing it several times never runs anything. The script runs with the permissions of your account, so read it and check where it comes from. If a local script changes after you read it, the tool makes you read it again.
+
+Local scripts run from their original location. Remote scripts are downloaded one by one into a private temporary folder: a script that needs other files of the repository must fetch them itself. Other file types can be read, not run.
+
+### Describe a script
+
+Put a UTF-8 text file `backup.txt` beside `backup.sh` or `backup.ps1`. Its first non-empty line is the summary shown in the list; the full text appears above the code. It is limited to 32 KiB. It is displayed, never run, and can be misleading: only the code counts.
+
+## Run several scripts
+
+| Key | Action |
+| --- | --- |
+| `Space` | Select or deselect; the number gives the running order |
+| `x` | Review the batch, then run it |
+| `c` | Deselect everything; the same key restores the selection |
+| `e` | In the review: whether to stop at the first error |
+
+The selection is kept from one folder and one source to the next. The review lists the scripts in order; `Enter` shows their code.
+
+By default, a batch stops at the first error: a non-zero exit code, a failed start or a failed download. Canceling a sign-in always stops it. The report gives the result and the duration of each script; `Enter` shows the output, `s` saves it.
+
+## While a script runs
+
+The built-in console shows the output, accepts input and passes keys to the script, including `Ctrl+C`. It shows the script, its position in the batch and the elapsed time. The mouse wheel or `Shift` + `PgUp` / `PgDn` scrolls back through the history without sending anything to the script.
+
+A script run on its own leaves its output on screen:
+
+- `Enter` returns to the list;
+- `r` reads the script again, to run it again;
+- `s` saves the output to a `.log` file in the folder you started from, readable by your account only and without overwriting any file;
+- `↑` `↓` `PgUp` `PgDn` `Home` `End` scroll through the history.
+
+The history is limited to 10,000 lines and stays in memory unless you save it.
+
+On Windows, confirmed `.ps1` scripts run with a `Bypass` execution policy limited to the PowerShell process of the script. The tool does not change the policy saved for the user or the machine; a group policy may still take precedence.
+
+## Protected HTTP repositories
+
+Basic credentials are asked for after a 401 response. They stay in memory during the session and are only sent over HTTPS, except to localhost for tests. A server that asks for them without HTTPS is refused before you type anything.
+
+## Display
+
+The interface uses the 16 named colors of the terminal, so it follows its theme, light or dark. It stays usable at 80 × 24, and the essential commands remain reachable in smaller windows.
+
+The tool speaks French or English. It follows the language of the terminal, or else that of the system; any other language gives English. To change it once: `LC_ALL=fr_FR.UTF-8 myeasytoolkit`.
+
+| Setting | Effect |
+| --- | --- |
+| `LC_ALL`, `LC_MESSAGES` or `LANG` | Language, in this order of priority: `fr_FR.UTF-8` gives French |
+| `NO_COLOR=1` | No color; bold, underline and reverse video are enough to find your way |
+| `MYEASYTOOLKIT_ASCII=1` or `TERM=dumb` | ASCII symbols and frames, without color |
+| `i` | Change symbols: simple, emoji or ASCII |

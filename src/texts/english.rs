@@ -474,7 +474,7 @@ Environment variables
 
 Nothing runs without confirmation. Scripts have the permissions of your account:
 read them before running them.
-Guide: https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/usage.fr.md",
+Guide: https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/usage.en.md",
     sources_of_this_version: |url| format!("Source code of this version: {url}"),
     yes: KeyCode::Char('y'),
 
@@ -490,7 +490,7 @@ Exit codes:
   2    unknown option
   3    installation managed by APT: nothing was changed
   100  --check: a newer version is available",
-    update_guide: "See https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.md",
+    update_guide: "See https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.en.md",
     unknown_option: |option| format!("Unknown option: {option}"),
     update_available: |published, installed, command| {
         format!("MyEasyToolkit {published} is available (installed version: {installed}).\nTo install it: {command}")
