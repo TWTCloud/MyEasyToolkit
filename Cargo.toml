@@ -13,7 +13,7 @@ scraper = "0.23"
 serde_json = "1"
 tempfile = "3"
 url = "2"
-unicode-width = "0.2"
+unicode-segmentation = "1"
 portable-pty = "0.8"
 vt100 = "0.15"
 minisign-verify = "0.3"
@@ -28,3 +28,8 @@ minisign = "0.11"
 [profile.release]
 strip = true
 lto = true
+
+# vt100 0.15 compte sur le débordement d'entier pour l'historique plus haut que l'écran :
+# sans ce réglage, la console ne planterait qu'en développement et dans les tests.
+[profile.dev.package.vt100]
+overflow-checks = false

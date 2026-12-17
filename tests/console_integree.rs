@@ -76,28 +76,46 @@ fn check_interactive_failure(batch: bool) {
     };
     wait_for(filename);
     if batch {
-        writer.write_all(b"\r \t\r").unwrap();
-        wait_for("Confirmer la sélection");
+        // Le second « x » arrive trop tôt pour être une réponse : il est ignoré.
+        writer.write_all(b" xx").unwrap();
+        wait_for("Lancer ce script ?");
     } else {
-        writer.write_all(b"\r\r").unwrap();
-        wait_for("Exécuter");
+        writer.write_all(b"\r").unwrap();
+        wait_for("Exécuter ce script");
     }
-    writer.write_all(b"\r").unwrap();
+    // Une réponse n'est prise en compte qu'après le délai d'un double-clic.
+    thread::sleep(Duration::from_secs(1));
+    writer.write_all(b"x").unwrap();
+    // Le code affiché avant la confirmation contient aussi la question.
+    wait_for("En cours");
     let console = wait_for("REPONSE?");
     assert!(
-        !console.contains("Confirmer la sélection"),
+        !console.contains("ce script"),
         "La confirmation reste affichée : {console}"
     );
     assert!(
-        !console.contains("[Annuler]"),
+        !console.contains("Échap Retour"),
         "Les anciens boutons restent affichés : {console}"
     );
     writer.write_all(b"bonjour\r").unwrap();
-    wait_for("ERREUR: bonjour");
-    wait_for("Échec (code 1)");
-    writer.write_all(b"\r").unwrap();
-    wait_for("code de sortie");
-    writer.write_all(b"\rq").unwrap();
+    if batch {
+        // La série ne s'arrête pas sur la console : la sortie se relit depuis le rapport.
+        wait_for("Série terminée : 0 réussi, 1 échec");
+        writer.write_all(b"\r").unwrap();
+        wait_for("ERREUR: bonjour");
+        writer.write_all(b"\x1b").unwrap();
+        wait_for("Voir la sortie");
+        writer.write_all(b"\x1b").unwrap();
+        wait_for("1 coché");
+        writer.write_all(b"q").unwrap();
+        wait_for("Quitter MyEasyToolkit ?");
+    } else {
+        wait_for("ERREUR: bonjour");
+        wait_for("Échec (code 1)");
+        writer.write_all(b"\r").unwrap();
+        wait_for("échec (code 1)");
+    }
+    writer.write_all(b"q").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait().unwrap() {

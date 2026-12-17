@@ -1,25 +1,57 @@
-# Interface dans le terminal : audit et évolution
+# Interface dans le terminal : principes
 
-## Constat
+MyEasyToolkit est une application Rust compilée, dessinée avec Ratatui ; Crossterm gère les événements. Les scripts sont exécutés par Bash ou PowerShell. Ce document fixe les règles à suivre pour faire évoluer l’interface sans la rendre incohérente.
 
-MyEasyToolkit est une application Rust compilée, dont l'interface est dessinée avec Ratatui et les événements gérés avec Crossterm. Les scripts restent exécutés par Bash ou PowerShell. Les références choisies sont [Linutil](https://github.com/ChrisTitusTech/linutil) et [OpenCode](https://opencode.ai/docs/) : leur organisation et leur lisibilité servent d'inspiration, sans reprendre leur identité visuelle ni leur code.
+## Disposition
 
-L'interface initiale permet de naviguer à la souris et au clavier, mais présente plusieurs limites :
+La liste est la zone principale : une ligne par élément, sans cadre.
 
-- les sources, le chemin, la liste et les actions ont une importance visuelle proche ;
-- le nombre de scripts choisis est visible, mais leur ordre n'est pas consultable sur l'écran principal ;
-- les longs chemins sont coupés à droite, ce qui peut masquer le dossier courant ;
-- certains contrôles sont tronqués lorsque le terminal est étroit ;
-- les zones cliquables sont liées à des coordonnées qu'il faut maintenir avec les libellés ;
-- les couleurs et la police dépendent des capacités et réglages du terminal.
+```text
+ MyEasyToolkit    1 Local   2 HTTP   3 GitHub                      version
+ chemin › cliquable › par › partie
+ / recherche, toujours visible                              position ou résultats
+ ───────────────────────────────────────────────────────────────────────────
+ liste                                        │ aperçu, à partir de 100 colonnes
+ message, sinon scripts cochés                             éléments masqués
+ commandes, les plus utiles en priorité
+```
 
-## Première évolution
+- En 80 × 24, la liste garde 18 lignes. Dans une fenêtre plus petite, les lignes les moins utiles disparaissent d’abord.
+- Lire demande de la place : code, sortie, série et aide occupent tout l’écran. Une fenêtre centrée sert aux saisies et aux questions courtes.
+- Un nom se coupe à la fin, un chemin au milieu. Une ligne de code ne se coupe jamais : elle continue à la ligne suivante. Tout texte se mesure avec `cells`, par graphème comme Ratatui : une autre mesure ferait disparaître la fin de la ligne.
+- La description porte une barre à gauche, pour ne jamais passer pour du code.
 
-1. Hiérarchiser les sources, l'emplacement, les fichiers et les actions avec des libellés cohérents et des bordures discrètes.
-2. Afficher la sélection ordonnée et l'élément actif dans un panneau latéral sur les terminaux assez larges ; conserver la liste et les commandes essentielles en largeur réduite.
-3. Garder visibles les extrémités des chemins longs et adapter les commandes de navigation aux fenêtres étroites.
-4. Conserver les raccourcis, la souris, l'authentification, la confirmation et l'arrêt sur erreur. Utiliser principalement les couleurs de texte du terminal et tester les dispositions et les actions sur plusieurs tailles.
+## Grammaire des commandes
 
-## Pistes ultérieures
+- Une commande s’écrit toujours `touche Libellé`, la touche en couleur d’accent. Barre de commandes, boutons et aide utilisent la même notation.
+- Toute commande écrite à l’écran est cliquable, sauf les simples rappels de flèches ; toute action à la souris existe au clavier.
+- `Échap` annule ou revient en arrière, et ne quitte jamais. `q` quitte.
+- Dans une fenêtre, le retour vient en premier et reçoit le focus. `Entrée` seule ne doit jamais exécuter un script ni faire perdre un travail.
+- Le geste qui ouvre une question ne peut pas y répondre : « Exécuter » reste atténué 0,8 s, et toute réponse trop rapide relance ce délai.
+- Un raccourci se déclare une seule fois, dans les tables de `src/keys.rs` : la barre, l’aide `?` et `--help` en découlent.
 
-Un filtrage des fichiers, une liste de sélection réorganisable et un système de thèmes pourraient être étudiés séparément. Les tests de lisibilité dans des terminaux clairs, à palette limitée et dans des environnements d'assistance restent nécessaires. La police et la taille des caractères sont contrôlées par le terminal, pas par MyEasyToolkit.
+## Couleurs et symboles
+
+- Uniquement les 16 couleurs ANSI nommées, pour suivre le thème du terminal. Jamais de couleur de fond.
+- La couleur n’est jamais seule à porter une information : gras, souligné, inversion ou texte la doublent.
+- L’élément actif est en vidéo inverse, sans autre couleur sur la ligne.
+- Les symboles occupent une seule colonne par défaut. Les emoji restent une option, car leur largeur varie selon le terminal.
+
+## Textes
+
+Tous les textes affichés sont dans `src/texts.rs`, y compris les pluriels et les formats. Ajouter une langue revient à ajouter une seconde valeur de `Texts`. Une erreur indique sa cause, puis ce que l’utilisateur peut faire.
+
+## Organisation du code
+
+| Module | Rôle |
+| --- | --- |
+| `session` | Préparation du terminal et boucle d’événements |
+| `app` | État et transitions ; aucun dessin, aucune attente |
+| `keys`, `mouse` | Entrées ; `keys` contient les tables de raccourcis |
+| `view`, `dialogs`, `console` | Dessin |
+| `paint`, `theme`, `cells` | Éléments de dessin, couleurs et symboles, mesure du texte |
+| `code`, `description`, `repository`, `script` | Contenu des fichiers, descriptions, accès aux sources, lancement |
+
+Les zones cliquables sont enregistrées pendant le dessin, avec les cellules réellement occupées. Aucune coordonnée n’est recopiée ailleurs : modifier la disposition ne peut pas décaler les clics.
+
+Les demandes réseau partent dans un fil d’exécution séparé et reviennent par un canal relevé avant chaque dessin. Annuler une demande consiste à ne plus écouter son résultat.
