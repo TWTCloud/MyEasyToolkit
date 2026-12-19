@@ -337,6 +337,9 @@ pub static ENGLISH: Texts = Texts {
         _ => format!("Run these {count} scripts, in this order?"),
     },
     series_start: "Run",
+    series_up: "Move up",
+    series_down: "Move down",
+    series_remove: "Remove",
     stop_on_error: |stop| {
         if stop {
             "Stop on error: yes"
@@ -414,6 +417,8 @@ pub static ENGLISH: Texts = Texts {
         Topic::Toggle => "Select the script: the number gives the running order",
         Topic::Run => "Run the selected scripts, or else the highlighted one",
         Topic::Clear => "Deselect everything, then undo",
+        Topic::ReorderSeries => "In the batch review, move the highlighted script up or down",
+        Topic::RemoveFromSeries => "In the batch review, remove the highlighted script",
         Topic::Scroll => "Scroll the code",
         Topic::Execute => "Run, after reading",
         Topic::StopOnError => "In a batch: whether to stop at the first error",
@@ -454,6 +459,7 @@ pub static ENGLISH: Texts = Texts {
         KeyCode::Tab => "Tab".into(),
         KeyCode::BackTab => "Shift+Tab".into(),
         KeyCode::Backspace => "Backspace".into(),
+        KeyCode::Delete => "Delete".into(),
         KeyCode::Up => "↑".into(),
         KeyCode::Down => "↓".into(),
         KeyCode::Left => "←".into(),

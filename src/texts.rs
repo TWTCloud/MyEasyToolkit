@@ -199,6 +199,9 @@ pub struct Texts {
     // Series
     pub series_question: fn(usize) -> String,
     pub series_start: &'static str,
+    pub series_up: &'static str,
+    pub series_down: &'static str,
+    pub series_remove: &'static str,
     pub stop_on_error: fn(bool) -> &'static str,
     pub series_progress: fn(usize, usize) -> String,
     pub series_summary: fn(usize, usize, usize) -> String,

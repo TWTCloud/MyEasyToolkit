@@ -43,7 +43,7 @@ A GitHub repository URL opens its default branch. A link such as `https://github
 
 Bash is required for `.sh` scripts and PowerShell for `.ps1` scripts. Remote scripts run with your account's permissions after confirmation. Only run code you have reviewed and trust. Use HTTPS for protected HTTP indexes.
 
-See the [detailed usage guide](docs/usage.en.md) for search, keyboard shortcuts, and batch execution.
+Use `x` to review selected scripts and move or remove them before confirming the batch. See the [detailed usage guide](docs/usage.en.md) for search, keyboard shortcuts, and batch execution.
 
 ## Support and development
 

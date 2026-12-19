@@ -91,9 +91,11 @@ Put a UTF-8 text file `backup.txt` beside `backup.sh` or `backup.ps1`. Its first
 | `Space` | Select or deselect; the number gives the running order |
 | `x` | Review the batch, then run it |
 | `c` | Deselect everything; the same key restores the selection |
+| `u` / `d` | In the review, move the highlighted script up or down |
+| `Delete` | In the review, remove the highlighted script |
 | `e` | In the review: whether to stop at the first error |
 
-The selection is kept from one folder and one source to the next. The review lists the scripts in order; `Enter` shows their code.
+The selection is kept from one folder and one source to the next. In the review, use the arrows or click a row to highlight a script. Press `Enter` to read it. Use the Move up, Move down and Remove buttons with the mouse. Changes apply immediately and the review closes when you remove its last script. Confirm with `x` once the new order is shown.
 
 By default, a batch stops at the first error: a non-zero exit code, a failed start or a failed download. Canceling a sign-in always stops it. The report gives the result and the duration of each script; `Enter` shows the output, `s` saves it.
 

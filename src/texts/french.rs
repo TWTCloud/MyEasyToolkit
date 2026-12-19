@@ -337,6 +337,9 @@ pub static FRENCH: Texts = Texts {
         _ => format!("Lancer ces {count} scripts, dans cet ordre ?"),
     },
     series_start: "Lancer",
+    series_up: "Monter",
+    series_down: "Descendre",
+    series_remove: "Retirer",
     stop_on_error: |stop| {
         if stop {
             "Arrêter si erreur : oui"
@@ -414,6 +417,8 @@ pub static FRENCH: Texts = Texts {
         Topic::Toggle => "Cocher le script : le numéro donne l’ordre d’exécution",
         Topic::Run => "Lancer les scripts cochés, sinon le script surligné",
         Topic::Clear => "Tout décocher, puis rétablir",
+        Topic::ReorderSeries => "Dans la vérification, monter ou descendre le script surligné",
+        Topic::RemoveFromSeries => "Dans la vérification, retirer le script surligné",
         Topic::Scroll => "Faire défiler le code",
         Topic::Execute => "Exécuter, après lecture",
         Topic::StopOnError => "Dans une série : arrêter ou non à la première erreur",
@@ -454,6 +459,7 @@ pub static FRENCH: Texts = Texts {
         KeyCode::Tab => "Tab".into(),
         KeyCode::BackTab => "Maj+Tab".into(),
         KeyCode::Backspace => "Retour arrière".into(),
+        KeyCode::Delete => "Suppr".into(),
         KeyCode::Up => "↑".into(),
         KeyCode::Down => "↓".into(),
         KeyCode::Left => "←".into(),

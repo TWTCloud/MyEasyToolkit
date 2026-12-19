@@ -43,7 +43,7 @@ L’URL d’un dépôt GitHub ouvre sa branche par défaut. Un lien comme `https
 
 Bash est nécessaire pour les scripts `.sh` et PowerShell pour les scripts `.ps1`. Les scripts distants s’exécutent avec les droits de votre compte après confirmation. Relisez les scripts et vérifiez leur provenance avant de les exécuter. Utilisez HTTPS pour les index HTTP protégés.
 
-Le [guide d’utilisation détaillé](docs/usage.fr.md) couvre la recherche, les raccourcis et l’exécution en série.
+Ouvrez la série avec `x` pour déplacer ou retirer les scripts cochés avant de confirmer l’exécution. Le [guide d’utilisation détaillé](docs/usage.fr.md) couvre la recherche, les raccourcis et l’exécution en série.
 
 ## Aide et développement
 
