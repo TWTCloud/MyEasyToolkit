@@ -19,7 +19,9 @@ The three sources are at the top of the screen. Click one, or use `1`, `2` and `
 
 - **Local**: the folder you started the tool from. You can go up to the root of the disk.
 - **HTTP**: an Apache-style HTTP(S) file index. The prefilled address can be edited to use `http://` if needed.
-- **GitHub**: a public repository, for example `https://github.com/community-scripts/ProxmoxVE`, on its default branch. Private repositories and links to a branch or a subfolder are not supported. GitHub limits requests without an account to 60 per hour, and lists to 1,000 items.
+- **GitHub** opens a repository on its default branch, or a specific branch and folder with a link ending in `/tree/branch/folder`. For example, `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` opens `ct` on `main`. Paste links with branch names containing slashes as copied from GitHub. GitHub limits unauthenticated requests to 60 per hour and directory listings to 1,000 items.
+
+For a private repository, set the optional `MET_GITHUB_TOKEN` environment variable before launching the tool. A fine-grained GitHub token needs read access to **Contents** for that repository. The tool uses it only for HTTPS requests to the GitHub API. It keeps the token in memory and excludes it from script environments.
 
 `o` changes the address of a remote repository. After an error, the address stays editable and the cause is shown.
 
@@ -47,7 +49,7 @@ The search filters the list as you type, on the names of the items in the open f
 The last line of the list offers to search further; when the folder gives no result, `Enter` is enough:
 
 - **Local**: the open folder and its subfolders. Hidden folders (such as `.git`) and links are not followed.
-- **GitHub**: the whole repository, in a single request, whichever folder is open.
+- **GitHub**: the whole selected branch, in a single request, whichever folder is open.
 - **HTTP**: not offered, because every folder would have to be requested from the server.
 
 Each result then shows its path, which counts in the search: `vpn wire` or `vpn/wire` finds `network/vpn/wireguard.sh`. “Incomplete search”, at the bottom right, means that a folder could not be read or that a limit was reached: 50,000 items locally, GitHub's own limit for a very large repository.

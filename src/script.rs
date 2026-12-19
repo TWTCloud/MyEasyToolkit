@@ -1,6 +1,6 @@
 use crate::{
     description,
-    repository::Entry,
+    repository::{Entry, GITHUB_TOKEN_ENV},
     texts::{t, Problem},
 };
 use std::{
@@ -91,6 +91,7 @@ fn find_program(paths: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
 
 fn script_command(interpreter: &Path, script_path: &Path, is_ps: bool, windows: bool) -> Command {
     let mut command = Command::new(interpreter);
+    command.env_remove(GITHUB_TOKEN_ENV);
     if is_ps {
         command.arg("-NoProfile");
         if windows {

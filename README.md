@@ -2,7 +2,7 @@
 
 [Version française](README.fr.md)
 
-MyEasyToolkit is an interactive terminal browser for finding and running Bash and PowerShell scripts. Point it at a local directory, an HTTP(S) index, or a public GitHub repository.
+MyEasyToolkit is an interactive terminal browser for finding and running Bash and PowerShell scripts. Point it at a local directory, an HTTP(S) index, or a GitHub repository or folder.
 
 The public installation site is the supported way to install MyEasyToolkit. GitHub Releases contains signed distribution bundles marked as pre-releases for the publishing pipeline.
 
@@ -37,7 +37,9 @@ Use the arrow keys to navigate, `/` to search, Space to select several scripts, 
 | Debian and Ubuntu, amd64 / arm64 | [Signed APT installation, repair, and removal](docs/installation-apt.md) |
 | macOS and Windows, amd64 / arm64 | [Platform instructions](https://www.myeasytoolkit.com/en) |
 
-Bash is required for `.sh` scripts and PowerShell for `.ps1` scripts. GitHub browsing uses the default branch of a public repository. GitHub rate limits apply. Remote scripts run with your account's permissions after confirmation. Only run code you have reviewed and trust. Use HTTPS for protected HTTP indexes.
+A GitHub repository URL opens its default branch. A link such as `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` opens a specific branch and folder. Set `MET_GITHUB_TOKEN` in the environment to access a private repository or use GitHub’s authenticated API limits. The tool keeps the token in memory and sends it only to the GitHub API.
+
+Bash is required for `.sh` scripts and PowerShell for `.ps1` scripts. Remote scripts run with your account's permissions after confirmation. Only run code you have reviewed and trust. Use HTTPS for protected HTTP indexes.
 
 See the [detailed usage guide](docs/usage.en.md) for search, keyboard shortcuts, and batch execution.
 

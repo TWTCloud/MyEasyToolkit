@@ -1,9 +1,11 @@
 use crate::{
     code::Code,
+    location::decode_segment,
     texts::{t, Problem},
 };
 use reqwest::{
-    blocking::{Client, Response},
+    blocking::{Client, RequestBuilder, Response},
+    header::{HeaderValue, AUTHORIZATION},
     redirect::Policy,
     StatusCode,
 };
@@ -23,6 +25,8 @@ const TREE_BYTES: u64 = 8 * 1024 * 1024;
 const TREE_ENTRIES: usize = 50_000;
 const DESCRIPTION_BYTES: u64 = 32 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+pub const GITHUB_TOKEN_ENV: &str = "MET_GITHUB_TOKEN";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -83,55 +87,166 @@ pub fn normalize_url(input: &str) -> Result<Url, Problem> {
     Ok(url)
 }
 
-/// Convert a public GitHub repository URL into its contents API root.
+/// Convert a GitHub repository or tree page into a Contents URL. A branch whose
+/// name spans several URL segments is resolved during the background load.
 pub fn github_url(input: &str) -> Result<Url, Problem> {
     let url = normalize_url(input)?;
-    if url.scheme() != "https" || url.host_str() != Some("github.com") {
+    if url.scheme() != "https" || url.host_str() != Some("github.com") || url.port().is_some() {
         return Err(t().not_a_github_address.problem());
     }
-    let parts: Vec<_> = url
-        .path_segments()
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
+    let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
+    let [owner, repo, suffix @ ..] = parts.as_slice() else {
+        return Err(t().not_a_github_repository.problem());
+    };
+    let owner = decode_segment(owner);
+    let repo = decode_segment(repo);
+    let repo = repo.strip_suffix(".git").unwrap_or(&repo);
+    if owner.is_empty()
+        || repo.is_empty()
+        || owner.contains('/')
+        || repo.contains('/')
+        || parts.contains(&"")
+    {
+        return Err(t().not_a_github_repository.problem());
+    }
+    let (reference, folder) = match suffix {
+        [] => (None, &[][..]),
+        ["tree", reference, folder @ ..] => (Some(decode_segment(reference)), folder),
+        _ => return Err(t().not_a_github_repository.problem()),
+    };
+    let folder: Vec<_> = folder
+        .iter()
+        .map(|segment| decode_segment(segment))
         .collect();
-    if parts.len() != 2 || parts[0].is_empty() || parts[1].trim_end_matches(".git").is_empty() {
+    if folder.iter().any(|segment| segment.contains('/')) {
         return Err(t().not_a_github_repository.problem());
     }
     let mut api = Url::parse("https://api.github.com/repos/").expect("constant URL");
     api.path_segments_mut()
         .expect("API base URL")
         .pop_if_empty()
-        .push(parts[0])
-        .push(parts[1].trim_end_matches(".git"))
+        .push(&owner)
+        .push(repo)
         .push("contents")
+        .extend(folder)
         .push("");
+    if let Some(reference) = reference {
+        api.query_pairs_mut().append_pair("ref", &reference);
+    }
     Ok(api)
 }
 
-pub fn is_github_api(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.host_str() == Some("api.github.com")
-        && url.path().starts_with("/repos/")
-        && (url.path().contains("/contents/") || url.path().contains("/git/trees/"))
+fn github_api_path(url: &Url) -> Option<(&str, &str, &str)> {
+    if url.scheme() != "https"
+        || url.host_str() != Some("api.github.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let mut parts = url.path().strip_prefix("/repos/")?.splitn(3, '/');
+    let owner = parts.next().filter(|part| !part.is_empty())?;
+    let repo = parts.next().filter(|part| !part.is_empty())?;
+    Some((owner, repo, parts.next()?))
+}
+
+pub fn github_contents(url: &Url) -> Option<(&str, &str, &str)> {
+    let (owner, repo, path) = github_api_path(url)?;
+    Some((owner, repo, path.strip_prefix("contents/")?))
+}
+
+fn is_github_api(url: &Url) -> bool {
+    github_api_path(url).is_some_and(|(_, _, path)| {
+        path.starts_with("contents/")
+            || path.starts_with("git/trees/")
+            || path.starts_with("git/matching-refs/heads/")
+    })
+}
+
+pub fn github_ref(url: &Url) -> Option<std::borrow::Cow<'_, str>> {
+    url.query_pairs()
+        .find_map(|(key, value)| (key == "ref").then_some(value))
+}
+
+fn qualified_ref(reference: &str) -> String {
+    if reference == "HEAD" {
+        return reference.to_owned();
+    }
+    format!("refs/heads/{reference}")
+}
+
+pub fn github_root(url: &Url) -> Option<Url> {
+    let (owner, repo, _) = github_contents(url)?;
+    let mut root = url.clone();
+    root.set_path(&format!("/repos/{owner}/{repo}/contents/"));
+    Some(root)
 }
 
 fn github_request_url(url: &Url) -> Url {
     // Directory API URLs redirect if they end in a slash; keep redirects disabled.
     let mut request_url = url.clone();
-    if is_github_api(url)
-        && url
-            .path()
-            .split_once("/contents/")
-            .is_some_and(|(_, path)| !path.is_empty())
-        && url.path().ends_with('/')
-    {
-        request_url
-            .path_segments_mut()
-            .expect("GitHub URL has path segments")
-            .pop_if_empty();
+    if let Some((_, _, path)) = github_contents(url) {
+        if path.ends_with('/') {
+            request_url
+                .path_segments_mut()
+                .expect("GitHub URL has path segments")
+                .pop_if_empty();
+        }
+        if let Some(reference) = github_ref(url) {
+            request_url.set_query(None);
+            request_url
+                .query_pairs_mut()
+                .append_pair("ref", &qualified_ref(&reference));
+        }
     }
     request_url
+}
+
+fn github_matching_refs_url(url: &Url) -> Option<Url> {
+    let (owner, repo, folder) = github_contents(url)?;
+    let reference = github_ref(url)?;
+    // HEAD is explicit, and a slash here was encoded in one segment of the page URL.
+    if folder.is_empty() || reference == "HEAD" || reference.contains('/') {
+        return None;
+    }
+    let mut target = url.clone();
+    target.set_query(None);
+    target.set_path(&format!("/repos/{owner}/{repo}/git/matching-refs/heads"));
+    target.path_segments_mut().ok()?.push(&reference);
+    Some(target)
+}
+
+fn github_resolved_url(url: &Url, bytes: &[u8]) -> Result<Url, Problem> {
+    let unreadable = || t().github_unreadable.problem();
+    let data: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| unreadable())?;
+    let refs = data.as_array().ok_or_else(unreadable)?;
+    let (_, _, folder) = github_contents(url).ok_or_else(unreadable)?;
+    let reference = github_ref(url).ok_or_else(unreadable)?;
+    let segments: Vec<_> = std::iter::once(reference.into_owned())
+        .chain(folder.trim_end_matches('/').split('/').map(decode_segment))
+        .collect();
+    let branch = refs
+        .iter()
+        .filter_map(|item| item["ref"].as_str()?.strip_prefix("refs/heads/"))
+        .filter(|branch| {
+            branch.split('/').eq(segments
+                .iter()
+                .map(String::as_str)
+                .take(branch.split('/').count()))
+        })
+        .max_by_key(|branch| branch.len())
+        .ok_or_else(|| t().github_not_found.problem())?;
+    let mut resolved = github_root(url).ok_or_else(unreadable)?;
+    resolved.set_query(None);
+    resolved.query_pairs_mut().append_pair("ref", branch);
+    resolved
+        .path_segments_mut()
+        .map_err(|_| unreadable())?
+        .pop_if_empty()
+        .extend(&segments[branch.split('/').count()..])
+        .push("");
+    Ok(resolved)
 }
 
 fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Problem> {
@@ -173,14 +288,17 @@ fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Problem>
     Ok(entries)
 }
 
-/// One request gives the whole repository, whatever its number of folders.
-fn github_tree_url(root: &Url) -> Url {
+/// One request gives the whole branch, whatever its number of folders.
+fn github_tree_url(root: &Url) -> Result<Url, Problem> {
+    let (owner, repo, _) = github_contents(root).ok_or_else(|| t().invalid_address.problem())?;
     let mut url = root.clone();
-    let path = root.path();
-    let repository = path.strip_suffix("contents/").unwrap_or(path);
-    url.set_path(&format!("{repository}git/trees/HEAD"));
+    url.set_path(&format!("/repos/{owner}/{repo}/git/trees"));
+    let reference = github_ref(root).map_or_else(|| "HEAD".to_owned(), |r| qualified_ref(&r));
+    url.path_segments_mut()
+        .map_err(|_| t().invalid_address.problem())?
+        .push(&reference);
     url.set_query(Some("recursive=1"));
-    url
+    Ok(url)
 }
 
 fn parse_github_tree(root: &Url, bytes: &[u8]) -> Result<Tree, Problem> {
@@ -365,6 +483,7 @@ fn parse_listing(base: &Url, html: &str) -> Vec<Entry> {
 pub struct Repository {
     client: Client,
     credentials: Vec<Credentials>,
+    github_token: Result<Option<HeaderValue>, ()>,
 }
 impl Repository {
     pub fn new() -> Result<Self, reqwest::Error> {
@@ -376,6 +495,13 @@ impl Repository {
         Ok(Self {
             client,
             credentials: Vec::new(),
+            github_token: std::env::var_os(GITHUB_TOKEN_ENV)
+                .filter(|token| !token.is_empty())
+                .map(|token| {
+                    let token = token.into_string().map_err(|_| ())?;
+                    github_authorization(&token)
+                })
+                .transpose(),
         })
     }
     pub fn authenticate(&mut self, scope: Url, username: String, password: String) {
@@ -396,24 +522,35 @@ impl Repository {
             .filter(|c| same_origin(&c.scope, url) && url.path().starts_with(c.scope.path()))
             .max_by_key(|c| c.scope.path().len())
     }
+    /// The copied tree page can encode slashes literally, so check the branch
+    /// prefix before loading its folder. This runs on the same worker as list().
+    pub fn resolve_github_url(&self, url: &Url) -> Result<Url, FetchError> {
+        let Some(refs) = github_matching_refs_url(url) else {
+            return Ok(url.clone());
+        };
+        let data = self.fetch(&refs, None, MAX_BYTES, TIMEOUT)?;
+        Ok(github_resolved_url(url, &data)?)
+    }
+
     pub fn list(&self, url: &Url) -> Result<Vec<Entry>, FetchError> {
         if url.scheme() == "file" {
             return Ok(local_listing(url)?);
         }
         let data = self.fetch(url, None, MAX_BYTES, TIMEOUT)?;
-        Ok(if is_github_api(url) {
+        Ok(if github_contents(url).is_some() {
             parse_github_listing(url, &data)?
         } else {
             parse_listing(url, &String::from_utf8_lossy(&data))
         })
     }
-    /// Everything below a local folder, or in the GitHub repository that starts at `url`.
+    /// Everything below a local folder, or the whole branch of a GitHub repository.
     pub fn tree(&self, url: &Url) -> Result<Tree, FetchError> {
         if url.scheme() == "file" {
             return Ok(local_tree(url, TREE_ENTRIES)?);
         }
-        let data = self.fetch(&github_tree_url(url), None, TREE_BYTES, TIMEOUT)?;
-        Ok(parse_github_tree(url, &data)?)
+        let root = github_root(url).ok_or_else(|| t().invalid_address.problem())?;
+        let data = self.fetch(&github_tree_url(&root)?, None, TREE_BYTES, TIMEOUT)?;
+        Ok(parse_github_tree(&root, &data)?)
     }
     pub fn read(&self, url: &Url) -> Result<Code, FetchError> {
         let (bytes, size) = if url.scheme() == "file" {
@@ -440,6 +577,33 @@ impl Repository {
             Duration::from_secs(5),
         )
     }
+    fn request(
+        &self,
+        url: &Url,
+        accept: Option<&str>,
+        timeout: Duration,
+    ) -> Result<RequestBuilder, FetchError> {
+        let mut request = self.client.get(github_request_url(url)).timeout(timeout);
+        if let Some(accept) = accept {
+            request = request.header("Accept", accept);
+        }
+        if is_github_api(url) {
+            let token = self
+                .github_token
+                .as_ref()
+                .map_err(|_| t().github_token_invalid.problem())?;
+            if let Some(token) = token {
+                request = request.header(AUTHORIZATION, token.clone());
+            }
+        } else if let Some(credentials) = self.credentials_for(url) {
+            if !protects_credentials(url) {
+                return Err(t().credentials_need_https.problem().into());
+            }
+            request = request.basic_auth(&credentials.username, Some(&credentials.password));
+        }
+        Ok(request)
+    }
+
     fn fetch(
         &self,
         url: &Url,
@@ -447,21 +611,14 @@ impl Repository {
         limit: u64,
         timeout: Duration,
     ) -> Result<Vec<u8>, FetchError> {
-        let credentials = self.credentials_for(url);
-        if credentials.is_some() && !protects_credentials(url) {
-            return Err(t().credentials_need_https.problem().into());
-        }
-        let mut request = self.client.get(github_request_url(url)).timeout(timeout);
-        if let Some(accept) = accept {
-            request = request.header("Accept", accept);
-        }
-        if let Some(c) = credentials {
-            request = request.basic_auth(&c.username, Some(&c.password));
-        }
+        let request = self.request(url, accept, timeout)?;
         let response = request
             .send()
             .map_err(|e| connection_problem(&e, url, timeout))?;
         if response.status() == StatusCode::UNAUTHORIZED {
+            if is_github_api(url) {
+                return Err(t().github_token_refused.problem().into());
+            }
             // Do not ask for a password that could not be sent.
             return Err(if protects_credentials(url) {
                 FetchError::Unauthorized
@@ -487,12 +644,20 @@ impl Repository {
     }
 }
 
+fn github_authorization(token: &str) -> Result<HeaderValue, ()> {
+    let mut header = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| ())?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
 fn protects_credentials(url: &Url) -> bool {
     url.scheme() == "https" || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
 }
 
 fn raw_accept(url: &Url) -> Option<&'static str> {
-    is_github_api(url).then_some("application/vnd.github.raw+json")
+    github_contents(url)
+        .is_some()
+        .then_some("application/vnd.github.raw+json")
 }
 
 fn host(url: &Url) -> &str {
@@ -629,7 +794,15 @@ mod tests {
             "https://api.github.com/repos/community-scripts/ProxmoxVE/contents/"
         );
         assert!(github_url("http://github.com/community-scripts/ProxmoxVE").is_err());
-        assert!(github_url("https://github.com/community-scripts/ProxmoxVE/tree/main").is_err());
+        let branch =
+            github_url("https://github.com/community-scripts/ProxmoxVE/tree/main").unwrap();
+        assert_eq!(
+            branch.as_str(),
+            "https://api.github.com/repos/community-scripts/ProxmoxVE/contents/?ref=main"
+        );
+        assert!(github_url("https://github.com:444/equipe/outils/tree/main").is_err());
+        assert!(github_url("https://github.com/equipe/outils/blob/main/test.sh").is_err());
+        assert!(github_url("https://github.com/equipe/outils/tree/main?token=example").is_err());
         let data = br#"[{"name":"z.sh","type":"file"},{"name":"ct","type":"dir"},{"name":"link","type":"symlink"}]"#;
         let entries = parse_github_listing(&root, data).unwrap();
         assert_eq!(entries.len(), 2);
@@ -678,14 +851,111 @@ mod tests {
         assert!(!partial.complete);
         assert!(parse_github_tree(&root, b"[]").is_err());
         assert_eq!(
-            github_tree_url(&root).as_str(),
+            github_tree_url(&root).unwrap().as_str(),
             "https://api.github.com/repos/equipe/outils/git/trees/HEAD?recursive=1"
         );
         let root = github_url("https://github.com/equipe/table-of-contents").unwrap();
         assert_eq!(
-            github_tree_url(&root).path(),
+            github_tree_url(&root).unwrap().path(),
             "/repos/equipe/table-of-contents/git/trees/HEAD"
         );
+    }
+
+    #[test]
+    fn github_tree_pages_resolve_branch_names_with_slashes() {
+        let address = "https://github.com/equipe/contents/tree/feature/net/tools%20here/";
+        let provisional = github_url(address).unwrap();
+        assert_eq!(
+            github_matching_refs_url(&provisional).unwrap().as_str(),
+            "https://api.github.com/repos/equipe/contents/git/matching-refs/heads/feature"
+        );
+        let data = br#"[
+            {"ref":"refs/heads/feature/network"},
+            {"ref":"refs/heads/feature-other"},
+            {"ref":"refs/tags/feature/net/tools here"},
+            {"ref":"refs/heads/feature/net"}
+        ]"#;
+        let resolved = github_resolved_url(&provisional, data).unwrap();
+        assert_eq!(
+            resolved.as_str(),
+            "https://api.github.com/repos/equipe/contents/contents/tools%20here/?ref=feature%2Fnet"
+        );
+        assert_eq!(
+            github_url("https://github.com/equipe/contents/tree/feature%2Fnet/tools%20here")
+                .unwrap(),
+            resolved
+        );
+        assert!(github_matching_refs_url(&resolved).is_none());
+        assert!(
+            github_resolved_url(&provisional, br#"[{"ref":"refs/heads/feature/network"}]"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn github_folder_tree_and_file_requests_keep_the_selected_branch() {
+        let opened =
+            github_url("https://github.com/equipe/outils/tree/feature%2Fnet/tools%20here").unwrap();
+        assert_eq!(
+            github_request_url(&opened).as_str(),
+            "https://api.github.com/repos/equipe/outils/contents/tools%20here?ref=refs%2Fheads%2Ffeature%2Fnet"
+        );
+        let data = br#"[{"name":"test.sh","type":"file"},{"name":"test.txt","type":"file"}]"#;
+        let entries = parse_github_listing(&opened, data).unwrap();
+        for entry in &entries {
+            let url = github_request_url(&entry.url);
+            assert_eq!(github_ref(&url).as_deref(), Some("refs/heads/feature/net"));
+            assert!(url.path().ends_with(&entry.name));
+            assert_eq!(raw_accept(&url), Some("application/vnd.github.raw+json"));
+        }
+        let root = github_root(&opened).unwrap();
+        assert_eq!(
+            github_tree_url(&root).unwrap().as_str(),
+            "https://api.github.com/repos/equipe/outils/git/trees/refs%2Fheads%2Ffeature%2Fnet?recursive=1"
+        );
+        let tree = parse_github_tree(
+            &root,
+            br#"{"tree":[
+                {"path":"tools here/test.sh","type":"blob"},
+                {"path":"tools here/test.txt","type":"blob"}
+            ],"truncated":false}"#,
+        )
+        .unwrap();
+        assert_eq!(tree.entries, entries);
+    }
+
+    #[test]
+    fn github_token_goes_only_to_the_github_api_and_is_sensitive() {
+        let secret = "local-test-value";
+        let mut repo = Repository::new().unwrap();
+        repo.github_token = github_authorization(secret).map(Some);
+        let folder = github_url("https://github.com/equipe/outils/tree/main/subfolder").unwrap();
+        for url in [
+            folder.clone(),
+            github_tree_url(&folder).unwrap(),
+            github_matching_refs_url(&folder).unwrap(),
+        ] {
+            let request = repo.request(&url, None, TIMEOUT).unwrap().build().unwrap();
+            let header = &request.headers()[AUTHORIZATION];
+            assert_eq!(header.to_str().unwrap(), "Bearer local-test-value");
+            assert!(header.is_sensitive());
+            assert!(!format!("{request:?}").contains(secret));
+            assert!(!request.url().as_str().contains(secret));
+        }
+        for address in [
+            "https://api.github.com:444/repos/equipe/outils/contents/",
+            "https://api.github.com.example/repos/equipe/outils/contents/",
+            "http://api.github.com/repos/equipe/outils/contents/",
+            "https://raw.githubusercontent.com/equipe/outils/main/test.sh",
+            "https://api.github.com/repos/equipe/outils/branches",
+        ] {
+            let url = Url::parse(address).unwrap();
+            let request = repo.request(&url, None, TIMEOUT).unwrap().build().unwrap();
+            assert!(!request.headers().contains_key(AUTHORIZATION));
+        }
+        repo.github_token = github_authorization("never-disclose-this\ninvalid").map(Some);
+        let error = repo.request(&folder, None, TIMEOUT).unwrap_err();
+        assert!(!format!("{error:?}").contains("never-disclose-this"));
     }
 
     #[test]

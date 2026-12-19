@@ -4,9 +4,9 @@ use crate::{
     console::Outcome,
     description,
     input::Input,
-    location::{location_label, short_label, source_for, Source},
+    location::{is_within, location_label, short_label, source_for, Source},
     mouse::Zones,
-    repository::{github_url, normalize_url, Entry, FetchError, Repository, Tree},
+    repository::{github_root, github_url, normalize_url, Entry, FetchError, Repository, Tree},
     script::{is_script, shell, Interpreters, Shell},
     texts::{t, Problem},
     theme::Theme,
@@ -62,6 +62,7 @@ pub struct Wide {
 pub enum Action {
     Open(Url),
     OpenRoot(Url),
+    OpenGithub(Url),
     SearchFurther(Url),
     Read(Entry),
     RunSeriesStep(Entry),
@@ -70,17 +71,23 @@ pub enum Action {
 impl Action {
     pub fn url(&self) -> &Url {
         match self {
-            Self::Open(url) | Self::OpenRoot(url) | Self::SearchFurther(url) => url,
+            Self::Open(url)
+            | Self::OpenRoot(url)
+            | Self::OpenGithub(url)
+            | Self::SearchFurther(url) => url,
             Self::Read(entry) | Self::RunSeriesStep(entry) => &entry.url,
         }
     }
     fn opens_folder(&self) -> bool {
-        matches!(self, Self::Open(_) | Self::OpenRoot(_))
+        matches!(
+            self,
+            Self::Open(_) | Self::OpenRoot(_) | Self::OpenGithub(_)
+        )
     }
 }
 
 pub enum Fetched {
-    Folder(Vec<Entry>),
+    Folder(Url, Vec<Entry>),
     Tree(Tree),
     File(Arc<Code>),
 }
@@ -335,9 +342,13 @@ impl App {
     pub fn request(&mut self, action: Action) {
         let url = action.url().clone();
         if action.opens_folder() {
-            if let Some(entries) = self.listings.get(&url) {
+            if let Some(entries) = self
+                .listings
+                .get(&url)
+                .filter(|_| !matches!(action, Action::OpenGithub(_)))
+            {
                 let entries = entries.clone();
-                return self.finish(action, Ok(Fetched::Folder(entries)));
+                return self.finish(action, Ok(Fetched::Folder(url, entries)));
             }
         } else if let Action::SearchFurther(_) = action {
             if let Some(tree) = self.trees.get(&url) {
@@ -387,9 +398,14 @@ impl App {
 
     fn finish(&mut self, action: Action, result: Result<Fetched, FetchError>) {
         match result {
-            Ok(Fetched::Folder(entries)) => {
-                let is_root = matches!(action, Action::OpenRoot(_));
-                self.show_folder(action.url().clone(), entries, is_root);
+            Ok(Fetched::Folder(url, entries)) => {
+                let is_root = matches!(action, Action::OpenRoot(_) | Action::OpenGithub(_));
+                if matches!(action, Action::OpenGithub(_)) {
+                    if let Some(root) = github_root(&url) {
+                        self.trees.remove(&root);
+                    }
+                }
+                self.show_folder(url, entries, is_root);
             }
             Ok(Fetched::Tree(tree)) => self.widen_search(action.url(), tree),
             Ok(Fetched::File(code)) => match action {
@@ -453,7 +469,11 @@ impl App {
         let source = source_for(&url);
         if is_root {
             self.opened = Some(url.clone());
-            self.root = Some(local_root(&url).unwrap_or_else(|| url.clone()));
+            self.root = Some(
+                local_root(&url)
+                    .or_else(|| github_root(&url))
+                    .unwrap_or_else(|| url.clone()),
+            );
             if source != Source::Local {
                 let address = location_label(&url);
                 self.last_addresses.insert((t().source)(source), address);
@@ -726,8 +746,9 @@ impl App {
         if current == root {
             return;
         }
-        if let Ok(url) = current.join("../") {
-            if url.path().starts_with(root.path()) {
+        if let Ok(mut url) = current.join("../") {
+            url.set_query(current.query());
+            if is_within(&url, root) {
                 self.request(Action::Open(url));
             }
         }
@@ -739,9 +760,7 @@ impl App {
             return self.clear_search();
         }
         let below = match (&self.current, &self.opened) {
-            (Some(current), Some(opened)) => {
-                current != opened && current.as_str().starts_with(opened.as_str())
-            }
+            (Some(current), Some(opened)) => current != opened && is_within(current, opened),
             _ => false,
         };
         if below {
@@ -826,19 +845,19 @@ impl App {
             return;
         };
         let text = form.input.text.trim();
-        let url = if *source == Source::Github || is_github_page(text) {
-            github_url(text)
+        let action = if *source == Source::Github || is_github_page(text) {
+            github_url(text).map(Action::OpenGithub)
         } else {
-            normalize_url(text)
+            normalize_url(text).map(Action::OpenRoot)
         };
         *button = None;
-        match url {
-            Ok(url) => {
+        match action {
+            Ok(action) => {
                 form.problem = None;
                 // An address typed again is loaded again.
-                self.listings.remove(&url);
-                self.trees.remove(&url);
-                self.request(Action::OpenRoot(url));
+                self.listings.remove(action.url());
+                self.trees.remove(action.url());
+                self.request(action);
             }
             Err(problem) => form.problem = Some(problem),
         }
@@ -1437,7 +1456,13 @@ impl App {
 
 fn fetch(repo: &Repository, action: &Action) -> Result<Fetched, FetchError> {
     match action {
-        Action::Open(url) | Action::OpenRoot(url) => repo.list(url).map(Fetched::Folder),
+        Action::Open(url) | Action::OpenRoot(url) => repo
+            .list(url)
+            .map(|entries| Fetched::Folder(url.clone(), entries)),
+        Action::OpenGithub(url) => {
+            let url = repo.resolve_github_url(url)?;
+            repo.list(&url).map(|entries| Fetched::Folder(url, entries))
+        }
         Action::SearchFurther(url) => repo.tree(url).map(Fetched::Tree),
         Action::Read(entry) | Action::RunSeriesStep(entry) => repo
             .read(&entry.url)

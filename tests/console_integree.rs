@@ -29,9 +29,9 @@ fn run_interactive_failure(batch: bool) {
 fn check_interactive_failure(batch: bool) {
     let directory = tempfile::tempdir().unwrap();
     let (filename, script) = if cfg!(windows) {
-        ("test.ps1", "$answer = Read-Host 'REPONSE?'\n[Console]::Error.WriteLine(\"ERREUR: $answer\")\nexit 1\n")
+        ("test.ps1", "if ($null -ne [Environment]::GetEnvironmentVariable('MET_GITHUB_TOKEN')) { exit 83 }\n$answer = Read-Host 'REPONSE?'\n[Console]::Error.WriteLine(\"ERREUR: $answer\")\nexit 1\n")
     } else {
-        ("test.sh", "#!/usr/bin/env bash\nprintf 'REPONSE? '\nread -r answer\nprintf 'ERREUR: %s\\n' \"$answer\" >&2\nexit 1\n")
+        ("test.sh", "#!/usr/bin/env bash\nif [ -n \"${MET_GITHUB_TOKEN+x}\" ]; then exit 83; fi\nprintf 'REPONSE? '\nread -r answer\nprintf 'ERREUR: %s\\n' \"$answer\" >&2\nexit 1\n")
     };
     std::fs::write(directory.path().join(filename), script).unwrap();
     let pty = native_pty_system()
@@ -47,6 +47,7 @@ fn check_interactive_failure(batch: bool) {
     command.env("TERM", "xterm-256color");
     command.env("LC_ALL", "fr_FR.UTF-8");
     command.env("MYEASYTOOLKIT_NO_UPDATE_CHECK", "1");
+    command.env("MET_GITHUB_TOKEN", "local-test-value");
     let mut child = pty.slave.spawn_command(command).unwrap();
     drop(pty.slave);
     let mut reader = pty.master.try_clone_reader().unwrap();

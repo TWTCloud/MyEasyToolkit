@@ -56,7 +56,10 @@ fn artifact(announced_version: &str) -> (Vec<u8>, Vec<u8>) {
         let binary = fs::read(env!("CARGO_BIN_EXE_myeasytoolkit")).unwrap();
         return (binary.clone(), binary);
     }
-    let binary = format!("#!/bin/sh\necho 'myeasytoolkit {announced_version}'\n").into_bytes();
+    let binary = format!(
+        "#!/bin/sh\nif [ -n \"${{MET_GITHUB_TOKEN+x}}\" ]; then exit 83; fi\necho 'myeasytoolkit {announced_version}'\n"
+    )
+    .into_bytes();
     let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     let mut archive = tar::Builder::new(gzip);
     for (name, content) in [("LICENSE", &b"GPL"[..]), ("myeasytoolkit", &binary)] {
@@ -166,6 +169,7 @@ impl Scene {
             .env("MET_UPDATE_BASE_URL", base_url)
             .env("MET_UPDATE_KEYS", self.key.pk.to_base64())
             .env("MET_UPDATE_INSTALLED", self.installed)
+            .env("MET_GITHUB_TOKEN", "local-test-value")
             .output()
             .unwrap()
     }
@@ -241,7 +245,11 @@ fn update_replaces_the_running_binary_and_keeps_the_previous_one() {
     assert!(fs::read(scene.exe()).unwrap() == artifact(PUBLISHED).0);
     assert!(fs::read(scene.directory.path().join(PREVIOUS)).unwrap() == before);
     assert_eq!(scene.installed_files(), [EXE, PREVIOUS]);
-    let version = Command::new(scene.exe()).arg("--version").output().unwrap();
+    let version = Command::new(scene.exe())
+        .arg("--version")
+        .env_remove("MET_GITHUB_TOKEN")
+        .output()
+        .unwrap();
     assert_eq!(text(&version).trim(), format!("myeasytoolkit {PUBLISHED}"));
 }
 

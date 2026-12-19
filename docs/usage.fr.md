@@ -19,7 +19,9 @@ Les trois sources sont en haut de l’écran. Cliquez dessus ou utilisez `1`, `2
 
 - **Local** : le dossier dans lequel vous avez lancé l’outil. Vous pouvez remonter jusqu’à la racine du disque.
 - **HTTP** : un index de fichiers HTTP(S) de type Apache. L’adresse préremplie peut être modifiée pour utiliser `http://` si nécessaire.
-- **GitHub** : un dépôt public, par exemple `https://github.com/community-scripts/ProxmoxVE`, sur sa branche par défaut. Les dépôts privés et les liens vers une branche ou un sous-dossier ne sont pas pris en charge. GitHub limite les demandes sans compte à 60 par heure et les listes à 1 000 éléments.
+- **GitHub** ouvre un dépôt sur sa branche par défaut, ou une branche et un dossier précis avec un lien se terminant par `/tree/branche/dossier`. Par exemple, `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` ouvre `ct` sur `main`. Collez les liens dont la branche comporte des barres obliques tels que GitHub les fournit. GitHub limite les requêtes sans authentification à 60 par heure et les listes à 1 000 éléments.
+
+Pour un dépôt privé, définissez la variable d’environnement facultative `MET_GITHUB_TOKEN` avant de lancer l’outil. Un jeton GitHub à permissions fines requiert l’accès en lecture au **contenu** de ce dépôt. L’outil l’utilise uniquement pour les requêtes HTTPS à l’API GitHub. Il garde le jeton en mémoire et l’exclut de l’environnement des scripts.
 
 `o` modifie l’adresse d’un dépôt distant. Une erreur laisse l’adresse modifiable et indique sa cause.
 
@@ -47,7 +49,7 @@ La recherche filtre la liste pendant la saisie, sur le nom des éléments du dos
 La dernière ligne de la liste propose de chercher plus loin ; quand le dossier ne donne aucun résultat, `Entrée` suffit :
 
 - **Local** : le dossier ouvert et ses sous-dossiers. Les dossiers cachés (`.git`, par exemple) et les liens ne sont pas parcourus.
-- **GitHub** : tout le dépôt, en une seule demande, quel que soit le dossier ouvert.
+- **GitHub** : toute la branche choisie, en une seule demande, quel que soit le dossier ouvert.
 - **HTTP** : non proposé, car il faudrait demander chaque dossier au serveur.
 
 Chaque résultat affiche alors son chemin, qui compte dans la recherche : `vpn wire` ou `vpn/wire` trouve `reseau/vpn/wireguard.sh`. « Recherche incomplète », en bas à droite, signale un dossier illisible ou une limite atteinte : 50 000 éléments en local, celle de GitHub pour un très grand dépôt.
