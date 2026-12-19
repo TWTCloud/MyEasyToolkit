@@ -1,0 +1,9 @@
+paths:
+  .github/workflows/ci.yml:
+    ignore:
+      # This GitHub-hosted runner postdates actionlint's label catalog.
+      - '^label "xcode-27" is unknown\.'
+  .github/workflows/release.yml:
+    ignore:
+      # GitHub supports queue: max. actionlint v1.7.12 does not parse queue yet.
+      - '^unexpected key "queue" for "concurrency" section\.'

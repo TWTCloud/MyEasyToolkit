@@ -126,6 +126,7 @@ render_installer() {
   local IFS=,
   sed -e "s/__APT_MODE__/$mode/" \
     -e "s/__APT_KEY_SHA256__/$key_hash/" \
+    -e "s/__APT_TEST_KEY_SHA256__/${MET_APT_TEST_KEY_SHA256:-__APT_TEST_KEY_SHA256__}/" \
     -e "s/__APT_BINARY_SHA256__/${binary_hashes[*]}/" -e "s/__APT_README_SHA256__/${readme_hashes[*]}/" \
     -e "/^__APT_MAINTENANCE__$/r installers/apt-maintenance.py" -e '/^__APT_MAINTENANCE__$/d' \
     installers/install.sh > "$destination"

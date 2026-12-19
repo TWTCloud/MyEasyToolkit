@@ -170,7 +170,6 @@ jobs:
       - run: shellcheck installers/*.sh packaging/*.sh tests/*.sh
       - run: bash tests/install-shell.sh
       - run: bash tests/release-revision.sh
-      - run: bash tests/release-version.sh
       - run: bash tests/publish-release.sh
 
   update-signing:
@@ -181,3 +180,37 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y minisign
       - run: bash tests/sign-updates.sh
+
+  distribution-build:
+    if: >-
+      github.repository == 'TWTCloud/MyEasyToolkit' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && vars.PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/build-distribution.yml
+
+  distribution-preview:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Detect distribution files
+        id: changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet HEAD^1 HEAD -- .github/workflows packaging installers Cargo.toml Cargo.lock \
+              src/main.rs src/update.rs src/paths.rs tests; then
+            echo 'preview=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'preview=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.changed.outputs.preview == 'true'
+      - name: Prepare site assets with temporary keys
+        if: steps.changed.outputs.preview == 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y apt-utils gpgv minisign
+          bash tests/distribution-preview.sh

@@ -1,0 +1,84 @@
+name: Build distribution artifacts
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      debian_version: ${{ steps.version.outputs.debian_version }}
+      source_url: ${{ steps.version.outputs.source_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine exact distribution version and source URL
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          summary="$(python3 packaging/distribution-version.py "$GITHUB_SHA")"
+          jq -r '"version=\(.version)\ndebian_version=\(.debian_version)"' <<< "$summary" >> "$GITHUB_OUTPUT"
+          printf 'source_url=%s/%s/releases/download/test-%s/myeasytoolkit-source.tar.gz\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          grep -q '^RW' packaging/update-signing-keys.pub || {
+            echo 'Aucune clé publique de mise à jour intégrée.' >&2
+            exit 1
+          }
+  build:
+    needs: version
+    env:
+      MET_SOURCE_URL: ${{ needs.version.outputs.source_url }}
+      MET_DISTRIBUTION_VERSION: ${{ needs.version.outputs.version }}
+      DEBIAN_VERSION: ${{ needs.version.outputs.debian_version }}
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCHITECTURE: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl }
+          - { os: macos-15-intel, platform: darwin, arch: amd64, target: x86_64-apple-darwin }
+          - { os: macos-15, platform: darwin, arch: arm64, target: aarch64-apple-darwin }
+          - { os: windows-latest, platform: windows, arch: amd64, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build tools
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build exact revision
+        run: rustup target add ${{ matrix.target }} && cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package Unix binary
+        if: matrix.platform != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$("target/$TARGET/release/myeasytoolkit" --version)" == "myeasytoolkit $MET_DISTRIBUTION_VERSION" ]]
+          bash packaging/package-unix.sh "target/$TARGET/release"
+      - name: Package Debian binary
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: bash packaging/build-deb.sh "$DEBIAN_VERSION"
+      - name: Package Windows binary
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $binary = "target/$env:TARGET/release/myeasytoolkit.exe"
+          if ((& $binary --version) -cne "myeasytoolkit $env:MET_DISTRIBUTION_VERSION") { throw 'Unexpected build version' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $binary "dist/myeasytoolkit-windows-$env:ARCHITECTURE.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distribution-${{ github.run_attempt }}-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error

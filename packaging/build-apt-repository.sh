@@ -12,7 +12,7 @@ output_dir="$2"
 signing_key="$3"
 suite="${MET_APT_SUITE:-stable}"
 signing_subkey="${MET_APT_SIGNING_SUBKEY:-}"
-case "$suite" in stable|testing) ;; *) echo 'Canal APT invalide : utiliser stable ou testing.' >&2; exit 1 ;; esac
+case "$suite" in stable|test|testing) ;; *) echo 'Canal APT invalide : utiliser stable ou test.' >&2; exit 1 ;; esac
 if [[ -e "$output_dir" ]]; then
   echo "Le répertoire de sortie existe déjà : $output_dir" >&2
   exit 1
@@ -29,7 +29,7 @@ if [[ -n "$signing_subkey" ]]; then
   fi
   sign_args=(--batch --yes --local-user "$signing_subkey!")
 else
-  [[ "$suite" != testing ]] || { echo 'Le canal testing exige une sous-clé de signature explicite.' >&2; exit 1; }
+  [[ "$suite" == stable ]] || { echo 'Le canal de test exige une sous-clé de signature explicite.' >&2; exit 1; }
   if ! gpg --batch --with-colons --list-secret-keys "$signing_key" |
     awk -F: '$1 == "ssb" && index($12, "s") && $15 != "#" { n++ } END { exit (n > 1) }'; then
     echo 'Plusieurs sous-clés de signature disponibles : sélectionnez explicitement MET_APT_SIGNING_SUBKEY.' >&2; exit 1
@@ -86,7 +86,11 @@ fi
     dpkg-scanpackages --multiversion --arch "$arch" pool /dev/null > "dists/$suite/main/binary-$arch/Packages"
     gzip -n -c "dists/$suite/main/binary-$arch/Packages" > "dists/$suite/main/binary-$arch/Packages.gz"
   done
-  release_metadata="$(apt-ftparchive -o APT::FTPArchive::Release::Origin=MyEasyToolkit \
+  release_date=()
+  if [[ -n "${MET_APT_RELEASE_DATE:-}" ]]; then
+    release_date=(-o "APT::FTPArchive::Release::Date=$MET_APT_RELEASE_DATE")
+  fi
+  release_metadata="$(apt-ftparchive "${release_date[@]}" -o APT::FTPArchive::Release::Origin=MyEasyToolkit \
       -o APT::FTPArchive::Release::Label=MyEasyToolkit \
       -o "APT::FTPArchive::Release::Suite=$suite" \
       -o "APT::FTPArchive::Release::Codename=$suite" \

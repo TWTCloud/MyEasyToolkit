@@ -5,21 +5,32 @@ Debian dans `packaging/changelogs/`, sous le nom `PAQUET_VERSION_changelog`.
 Pour le paquet de trousseau, utiliser sa propre version. L’index stable signé
 annonce l’URL utilisée par `apt changelog`.
 
-Le workflow « Publish validated release » peut être lancé manuellement sur `main`. Le lancement automatique après une CI réussie sur `main` est désactivé tant que la variable de dépôt `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` n'est pas définie à `true`. Il refuse de publier si le commit validé n’est plus la tête de `main` ou si la version de `Cargo.toml` ne dépasse pas celle de la dernière release `build-…` de ce dépôt : `myeasytoolkit update` n’installe qu’une version supérieure, une republication à version égale n’atteindrait donc personne. Si seul le déploiement du site a échoué, relancez « Deploy distribution » dans MyEasyToolkit.com avec la release existante. Le workflow de publication construit les binaires et les deux paquets Debian, génère le dépôt APT, signe l’ensemble de distribution et demande au dépôt MyEasyToolkit.com de le publier.
+Quand `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` vaut `true`, « Build and test » construit les artefacts de chaque fusion sur `main`. « Publish validated release to test » prend ceux du run réussi sur le SHA exact, signe le bundle et demande au site de le servir dans `test`. Une hausse de la version Cargo produit un candidat `X.Y.Z`. Les autres fusions produisent `X.Y.Z-test.N`. [Spécification des canaux](specs/canaux-distribution.md)
+
+## Promouvoir en stable
+
+1. Fusionner la hausse de version Cargo et attendre que la version `X.Y.Z` apparaisse dans `https://packages.myeasytoolkit.com/releases/test/X.Y.Z/`. Vérifier cette version en test.
+2. William lance **Promote distribution** sur `main` dans `TWTCloud/MyEasyToolkit.com` et saisit `X.Y.Z`. Le site vérifie les fichiers servis par test puis promeut le bundle déjà signé.
+3. Vérifier la version dans `releases/latest/manifest.json` et dans l’index APT `stable`.
+
+Le candidat doit avoir un index APT encore valide pour le lanceur, qui le vérifie pendant 90 jours à compter du commit. Passé ce délai, préparer un nouveau candidat. Si une publication échoue, relancer le run en échec. Elle reprend le bundle `test-<SHA>` s’il a déjà été publié. Si les artefacts d’un build CI sont incomplets ou expirés, relancer tous les jobs de « Build and test » pour ce SHA afin de les produire dans la même tentative. Pour les commandes de sélection et de retour, voir les guides [français](mise-a-jour.md) et [anglais](mise-a-jour.en.md).
 
 La publication exige :
 
 - une sous-clé OpenPGP de signature dédiée : son export privé ASCII protégé est placé dans le secret `APT_SIGNING_KEY` de l'environnement `prod` et sa phrase secrète dans `APT_SIGNING_PASSPHRASE`, au même endroit. La clé principale privée reste hors de la CI. La nouvelle clé et la transition de confiance APT sont traitées séparément ;
+- une autre clé principale APT pour test, dont l’empreinte publique validée est dans `packaging/test-archive-fingerprint.txt`. Les secrets `APT_TEST_SIGNING_KEY` et `APT_TEST_SIGNING_PASSPHRASE` de `prod` contiennent la sous-clé de signature exportée et sa phrase secrète ;
 - le secret `PACKAGES_MYEASYTOOLKIT_COM` de l'environnement `prod` : un jeton GitHub (le jeton Cloudflare du même nom est dans MyEasyToolkit.com), nommé d'après l'hôte `packages.myeasytoolkit.com` que la publication met à jour, limité au dépôt MyEasyToolkit.com avec la permission Actions en écriture ;
 - la clé de signature des mises à jour : `UPDATE_SIGNING_KEY` et `UPDATE_SIGNING_PASSWORD`, dans le même environnement, avec sa partie publique dans `packaging/update-signing-keys.pub`. Voir [Clé de signature des mises à jour](cle-signature-mises-a-jour.md) ;
 - le site doit disposer de ses propres accès Cloudflare, d’une CI verte sur sa branche principale et d'un runner de déploiement disponible ;
 - les deux dépôts doivent contenir le même trousseau public de production. Activer ensuite `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` seulement après validation du parcours complet.
 
-L'environnement GitHub `prod` n'accepte que la branche `main` : les jobs `validate`, `sign-updates` et `publish` de la publication et ceux du workflow « Verify distribution signing key » le déclarent pour lire ces secrets. Un secret ne se relit pas, il se remplace :
+L’environnement GitHub `prod` n’accepte que la branche `main`. Le job `publish` et les jobs du workflow « Verify distribution signing key » le déclarent pour lire les secrets. Les commandes suivantes servent au provisionnement validé avec William.
 
 ```bash
 gh secret set APT_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit
 gh secret set APT_SIGNING_PASSPHRASE --env prod --repo TWTCloud/MyEasyToolkit
+gh secret set APT_TEST_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit
+gh secret set APT_TEST_SIGNING_PASSPHRASE --env prod --repo TWTCloud/MyEasyToolkit
 gh secret set PACKAGES_MYEASYTOOLKIT_COM --env prod --repo TWTCloud/MyEasyToolkit
 gh secret set UPDATE_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit < active.key
 gh secret set UPDATE_SIGNING_PASSWORD --env prod --repo TWTCloud/MyEasyToolkit
@@ -33,7 +44,7 @@ Le workflow manuel « Verify distribution signing key » vérifie sur `main` les
 
 ## Signer les archives hors APT
 
-Le job `sign-updates` exécute `packaging/sign-updates.sh` sur les archives macOS, Windows et Linux. Il ajoute à `releases/latest/` le fichier `manifest.json`, sa signature `manifest.json.minisig` et une signature `.minisig` par archive, que [`myeasytoolkit update`](mise-a-jour.md) vérifie. Le Worker du site sert ce dossier tel quel : aucun routage n’est à ajouter. `bash tests/sign-updates.sh` contrôle l’ensemble avec des clés jetables ; il demande `minisign`, `jq` et `sha256sum`.
+Le job `publish` signe les archives macOS, Windows et Linux ainsi que `manifest.json` avec `packaging/sign-updates.sh`. Le site sert ces fichiers dans `releases/test/`, et dans `releases/latest/` après promotion. `bash tests/sign-updates.sh` contrôle le manifeste avec un vrai client et une clé jetable. `bash tests/distribution-preview.sh` construit un exécutable Linux, signe des versions fictives et assemble les chemins des deux canaux hors production. La recette requiert `apt-utils`, `gnupg`, `minisign`, `jq` et Rust.
 
 ## Préparer le paquet de clés publiques
 
@@ -47,7 +58,7 @@ La publication automatisée utilise actuellement l'appel à trois paramètres et
 
 L’installateur compare la somme SHA-256 du trousseau initial à celle incorporée dans le lanceur. APT vérifie ensuite les signatures avec le trousseau désigné par `Signed-By`. Le trousseau fourni par le paquet est construit à partir des sous-clés de production autorisées et peut préparer une rotation.
 
-La préparation du [canal de test](apt-canaux.md) est distincte de sa publication, qui n'est pas activée par ce changement.
+Le dépôt APT test et ses choix de confiance sont décrits dans le [guide des canaux APT](apt-canaux.md).
 
 Les étapes d'[gestion de l’installation APT](installation-apt.md) et de [réponse à une compromission](incident-cle-apt.md) s'appliquent après validation et publication effectives de cette version. Aucune clé de production ni migration n'est réalisée par leur préparation.
 

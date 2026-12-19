@@ -1,6 +1,5 @@
-name: Publish validated release
+name: Publish validated release to test
 on:
-  workflow_dispatch:
   workflow_run:
     workflows: [Build and test]
     types: [completed]
@@ -8,222 +7,135 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: publish-test-distribution
+  queue: max
 jobs:
   validate:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    environment: prod
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' && vars.PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED == 'true' && github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success')
-    outputs:
-      revision: ${{ steps.revision.outputs.revision }}
-      release_tag: ${{ steps.revision.outputs.release_tag }}
-      source_url: ${{ steps.revision.outputs.source_url }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - name: Require successful CI for the current main commit
-        id: revision
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          RELEASE_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          MAIN_REVISION="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
-          SUCCESSFUL_CI_COUNT="$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$RELEASE_REVISION&event=push&status=success" --jq '.total_count')"
-          export MAIN_REVISION SUCCESSFUL_CI_COUNT
-          revision="$(bash packaging/validate-release-revision.sh)"
-          tag="build-$revision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/myeasytoolkit-source.tar.gz"
-          printf 'revision=%s\nrelease_tag=%s\nsource_url=%s\n' "$revision" "$tag" "$source_url" >> "$GITHUB_OUTPUT"
-      - name: Require a newer version and an embedded update key
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          package_id="$(cargo pkgid --locked)"
-          bash packaging/validate-release-version.sh "${package_id##*[#@]}"
-          # Sans clé, les binaires de cette version ne pourraient jamais se mettre à jour.
-          grep -q '^RW' packaging/update-signing-keys.pub || { echo 'Aucune clé publique de mise à jour intégrée : voir docs/cle-signature-mises-a-jour.md.' >&2; exit 1; }
-      - name: Verify access to the site deployment workflow
-        env:
-          GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ -n "$GH_TOKEN" ]] || { echo 'Secret PACKAGES_MYEASYTOOLKIT_COM absent.' >&2; exit 1; }
-          state="$(gh api repos/TWTCloud/MyEasyToolkit.com/actions/workflows/deploy.yml --jq '.state')"
-          [[ "$state" == active ]] || { echo 'Workflow de déploiement du site indisponible.' >&2; exit 1; }
-  build:
-    needs: validate
-    env:
-      MET_SOURCE_URL: ${{ needs.validate.outputs.source_url }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-22.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl }
-          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl }
-          - { os: macos-15-intel, platform: darwin, arch: amd64, target: x86_64-apple-darwin }
-          - { os: macos-15, platform: darwin, arch: arm64, target: aarch64-apple-darwin }
-          - { os: windows-latest, platform: windows, arch: amd64, target: x86_64-pc-windows-msvc }
-          - { os: windows-11-arm, platform: windows, arch: arm64, target: aarch64-pc-windows-msvc }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.validate.outputs.revision }}
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install Linux build tools
-        if: matrix.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Add target
-        run: rustup target add ${{ matrix.target }}
-      - name: Run tests on target
-        run: cargo test --locked --target ${{ matrix.target }}
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package Unix binary
-        if: matrix.platform != 'windows'
-        shell: bash
-        run: |
-          mkdir -p dist
-          printf '%s\n' "$MET_SOURCE_URL" > "$RUNNER_TEMP/SOURCE.txt"
-          tar -czf "dist/myeasytoolkit-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" \
-            -C "$GITHUB_WORKSPACE/target/${{ matrix.target }}/release" myeasytoolkit \
-            -C "$GITHUB_WORKSPACE" LICENSE THIRD-PARTY.md -C "$RUNNER_TEMP" SOURCE.txt
-      - name: Package Debian binary
-        if: matrix.platform == 'linux'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: bash packaging/build-deb.sh
-      - name: Package Windows binary
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/myeasytoolkit.exe" "dist/myeasytoolkit-windows-${{ matrix.arch }}.exe"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/*
-          if-no-files-found: error
-  sign-updates:
-    needs: [validate, build]
-    # minisign est absent d'Ubuntu 22.04. Un job à part n'expose que cette clé.
+      github.repository == 'TWTCloud/MyEasyToolkit' && github.ref == 'refs/heads/main' &&
+      vars.PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED == 'true' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
-    environment: prod
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_REVISION: ${{ github.event.workflow_run.head_sha }}
+      CI_RUN_ID: ${{ github.event.workflow_run.id }}
+      CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.validate.outputs.revision }}
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: release-*
-          path: release-artifacts
-          merge-multiple: true
-      - name: Install minisign
-        run: sudo apt-get update && sudo apt-get install -y minisign
-      - name: Read the version
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          package_id="$(cargo pkgid --locked)"
-          printf 'version=%s\n' "${package_id##*[#@]}" >> "$GITHUB_OUTPUT"
-      - name: Sign update manifest and archives
-        shell: bash
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-          UPDATE_SIGNING_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: bash packaging/sign-updates.sh release-artifacts "$VERSION"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-updates
-          path: |
-            release-artifacts/manifest.json
-            release-artifacts/*.minisig
-          if-no-files-found: error
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require this exact successful push CI run in main history
+        run: bash packaging/validate-release-revision.sh
   publish:
-    needs: [validate, build, sign-updates]
-    runs-on: ubuntu-22.04
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     environment: prod
     permissions:
+      actions: read
       contents: write
+    env:
+      RELEASE_REVISION: ${{ github.event.workflow_run.head_sha }}
+      CI_RUN_ID: ${{ github.event.workflow_run.id }}
+      CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      RELEASE_TAG: test-${{ github.event.workflow_run.head_sha }}
+      MET_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/test-${{ github.event.workflow_run.head_sha }}/myeasytoolkit-source.tar.gz
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.validate.outputs.revision }}
-      - name: Recheck the release still targets main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          RELEASE_REVISION: ${{ needs.validate.outputs.revision }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          MAIN_REVISION="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
-          SUCCESSFUL_CI_COUNT=1
-          export MAIN_REVISION SUCCESSFUL_CI_COUNT
-          bash packaging/validate-release-revision.sh >/dev/null
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: release-*
-          path: release-artifacts
-          merge-multiple: true
-      - name: Install repository tools
-        run: sudo apt-get update && sudo apt-get install -y apt-utils
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Create corresponding source archive
-        run: bash packaging/build-source-archive.sh myeasytoolkit-source.tar.gz
-      - name: Create signed distribution
-        shell: bash
-        env:
-          MET_SOURCE_URL: ${{ needs.validate.outputs.source_url }}
-          SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
-          SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          [[ -n "$SIGNING_KEY" && -n "$SIGNING_PASSPHRASE" ]] || { echo 'Secrets de signature absents.' >&2; exit 1; }
-          GNUPGHOME="$(mktemp -d)"
-          export GNUPGHOME
-          chmod 700 "$GNUPGHOME"
-          trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
-          printf '%s' "$SIGNING_KEY" | gpg --batch --import
-          printf '%s' "$SIGNING_PASSPHRASE" > "$GNUPGHOME/passphrase"
-          chmod 600 "$GNUPGHOME/passphrase"
-          export MET_GPG_PASSPHRASE_FILE="$GNUPGHOME/passphrase"
-          fingerprint="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
-          expected="$(tr -d '\r\n' < packaging/archive-fingerprint.txt)"
-          [[ "$fingerprint" == "$expected" ]] || { echo 'La clé de signature ne correspond pas à la clé de confiance.' >&2; exit 1; }
-          bash packaging/stage-release.sh release-artifacts distribution "$fingerprint"
-          cmp packaging/myeasytoolkit-archive-keyring.gpg distribution/apt/myeasytoolkit-archive-keyring.gpg
-          cp release-artifacts/manifest.json release-artifacts/*.minisig distribution/releases/latest/
-          (cd distribution/releases/latest && jq -r '.artifacts | to_entries[] | "\(.value.sha256)  \(.key)"' manifest.json | sha256sum --check --strict)
-          tar -C distribution -czf distribution.tar.gz apt releases install.sh install.ps1 _headers
-          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$MET_GPG_PASSPHRASE_FILE" --local-user "$fingerprint" --detach-sign --output distribution.tar.gz.sig distribution.tar.gz
-      - name: Publish signed bundle to GitHub
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_REVISION: ${{ needs.validate.outputs.revision }}
-          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
-        run: bash packaging/publish-release-bundle.sh
-      - name: Trigger site deployment
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the site deployment workflow is available
         env:
           GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
-          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
-        shell: bash
         run: |
           set -euo pipefail
-          [[ -n "$GH_TOKEN" ]] || { echo 'Secret PACKAGES_MYEASYTOOLKIT_COM absent.' >&2; exit 1; }
+          [[ -n "$GH_TOKEN" ]] || { echo 'Jeton du site absent.' >&2; exit 1; }
+          [[ "$(gh api repos/TWTCloud/MyEasyToolkit.com/actions/workflows/deploy.yml --jq '.state')" == active ]]
+      - name: Check for an existing published bundle for this SHA
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status="$(bash packaging/publish-release-bundle.sh check)"
+          printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+      - name: Require all six immutable build artifacts from the validated attempt
+        if: steps.existing.outputs.status == 'pending'
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          artifacts="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/artifacts?per_page=100")"
+          ids="$(jq -er --arg prefix "distribution-$CI_RUN_ATTEMPT-" --arg sha "$RELEASE_REVISION" --argjson run "$CI_RUN_ID" '
+            [.[].artifacts[] | select(.name | startswith($prefix))] as $artifacts |
+            ($artifacts | map(.name | ltrimstr($prefix)) | sort) as $names |
+            if $names == ["darwin-amd64","darwin-arm64","linux-amd64","linux-arm64","windows-amd64","windows-arm64"] and
+              ($artifacts | all(.expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .workflow_run.head_branch == "main"))
+            then $artifacts | map(.id) | join(",")
+            else error("Incomplete build attempt. Re-run all Build and test jobs for this SHA.") end
+          ' <<< "$artifacts")"
+          printf 'ids=%s\n' "$ids" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: steps.existing.outputs.status == 'pending'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          artifact-ids: ${{ steps.artifacts.outputs.ids }}
+          path: release-artifacts
+          merge-multiple: true
+      - name: Install distribution tools
+        if: steps.existing.outputs.status == 'pending'
+        run: sudo apt-get update && sudo apt-get install -y apt-utils gpgv minisign
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.existing.outputs.status == 'pending'
+      - name: Create corresponding source archive
+        if: steps.existing.outputs.status == 'pending'
+        run: bash packaging/build-source-archive.sh myeasytoolkit-source.tar.gz
+      - name: Sign immutable test bundle
+        if: steps.existing.outputs.status == 'pending'
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          APT_TEST_SIGNING_KEY: ${{ secrets.APT_TEST_SIGNING_KEY }}
+          APT_TEST_SIGNING_PASSPHRASE: ${{ secrets.APT_TEST_SIGNING_PASSPHRASE }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
+          MET_EXPECTED_APT_KEYRING: packaging/myeasytoolkit-archive-keyring.gpg
+        run: |
+          set -euo pipefail
+          grep -q '^RW' packaging/update-signing-keys.pub
+          stable_fingerprint="$(tr -d '\r\n' < packaging/archive-fingerprint.txt)"
+          test_fingerprint="$(grep -Ex '[A-F0-9]{40}' packaging/test-archive-fingerprint.txt)"
+          bash packaging/sign-distribution.sh release-artifacts distribution "$stable_fingerprint" "$test_fingerprint"
+      - name: Publish signed bundle to GitHub
+        if: steps.existing.outputs.status == 'pending'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packaging/publish-release-bundle.sh publish
+      - name: Verify the immutable bundle before dispatching
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(bash packaging/publish-release-bundle.sh check)" == published ]]
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir signed-bundle --pattern 'distribution.tar.gz*'
+          gpgv --keyring "$PWD/packaging/myeasytoolkit-archive-keyring.gpg" \
+            signed-bundle/distribution.tar.gz.sig signed-bundle/distribution.tar.gz
+          tar -xOzf signed-bundle/distribution.tar.gz provenance.json | \
+            jq -e --arg revision "$RELEASE_REVISION" '.schema == 1 and .revision == $revision' >/dev/null
+      - name: Deliver bundle to test
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}
+        run: |
+          set -euo pipefail
           jq -n --arg tag "$RELEASE_TAG" '{ref:"main",inputs:{release_tag:$tag}}' | \
             gh api --method POST repos/TWTCloud/MyEasyToolkit.com/actions/workflows/deploy.yml/dispatches --input -
