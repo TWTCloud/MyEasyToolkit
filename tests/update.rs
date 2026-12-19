@@ -463,11 +463,13 @@ impl Scene {
         let mut command = CommandBuilder::new(self.exe());
         command.cwd(&home);
         command.env_remove("XDG_CACHE_HOME");
+        command.env_remove("XDG_CONFIG_HOME");
         command.env_remove("MYEASYTOOLKIT_NO_UPDATE_CHECK");
         for (name, value) in [
             ("TERM", "xterm-256color"),
             ("LC_ALL", self.locale),
             ("HOME", home.to_str().unwrap()),
+            ("APPDATA", home.to_str().unwrap()),
             ("LOCALAPPDATA", home.to_str().unwrap()),
             ("MET_UPDATE_BASE_URL", base_url),
             ("MET_UPDATE_KEYS", &self.key.pk.to_base64()),

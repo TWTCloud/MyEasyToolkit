@@ -1,7 +1,9 @@
 //! `myeasytoolkit update` : met à jour une installation directe après avoir
 //! vérifié la signature de la publication. Voir docs/mise-a-jour.md.
 
-use crate::{repository::GITHUB_TOKEN_ENV, texts::t};
+#[cfg(unix)]
+use crate::paths::is_ours;
+use crate::{paths::absolute_path, repository::GITHUB_TOKEN_ENV, texts::t};
 use minisign_verify::{PublicKey, Signature};
 use reqwest::blocking::Client;
 use semver::Version;
@@ -194,18 +196,6 @@ fn cache_directory() -> Option<PathBuf> {
     }
     let cache = absolute_path("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache"));
     Some(cache.join("myeasytoolkit"))
-}
-
-#[cfg(unix)]
-fn is_ours(directory: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    fs::metadata(directory).is_ok_and(|found| found.uid() == rustix::process::geteuid().as_raw())
-}
-
-fn absolute_path(variable: &str) -> Option<PathBuf> {
-    env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
 }
 
 /// Télécharge et authentifie la description de la dernière publication.

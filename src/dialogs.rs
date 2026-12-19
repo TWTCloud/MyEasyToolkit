@@ -39,6 +39,7 @@ pub fn draw(painter: &mut Painter, app: &mut App) {
         focused: overlay.button,
     };
     match &mut overlay.dialog {
+        Dialog::SavedSources { cursor } => draw_saved_sources(painter, app, *cursor, footer),
         Dialog::Script(sheet) => draw_sheet(painter, app, sheet, footer),
         Dialog::Series { cursor } => draw_series(painter, app, *cursor, footer),
         Dialog::Report(report) => draw_report(painter, app, report, footer),
@@ -338,6 +339,35 @@ fn draw_series(painter: &mut Painter, app: &App, cursor: usize, footer: Footer) 
             piece(name, Style::new()),
             piece(format!("{padding}{kind:<12}"), theme.dim()),
             piece(compact_location(&folder, room), theme.dim()),
+        ]
+    });
+}
+
+fn draw_saved_sources(painter: &mut Painter, app: &App, cursor: usize, footer: Footer) {
+    let t = t();
+    let theme = painter.theme;
+    let rows: Vec<_> = app.saved_sources.rows().collect();
+    let page = Page {
+        title: t.saved_sources_title.to_owned(),
+        warnings: (!app.saved_sources.is_persistent())
+            .then(|| t.saved_sources_in_memory.to_owned())
+            .into_iter()
+            .collect(),
+        ..Page::default()
+    };
+    let active = footer.focused.is_none();
+    let body = draw_page(painter, app, page, footer, None);
+    if rows.is_empty() {
+        painter.line(body, vec![piece(t.saved_sources_empty, theme.dim())]);
+        return;
+    }
+    draw_rows(painter, body, cursor, rows.len(), active, |index| {
+        let (favorite, url) = rows[index];
+        let label = location_label(url);
+        let available = usize::from(body.width.saturating_sub(2));
+        vec![
+            piece(if favorite { "* " } else { "  " }, theme.accent()),
+            piece(compact_location(&label, available), Style::new()),
         ]
     });
 }

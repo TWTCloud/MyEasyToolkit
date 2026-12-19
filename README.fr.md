@@ -19,6 +19,8 @@ myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 
 Naviguez avec les flèches, cherchez avec `/`, cochez plusieurs scripts avec Espace et quittez avec `q` ; `?` affiche l’aide. La prise en charge de la souris dépend du terminal. La console intégrée affiche la sortie des scripts et accepte les saisies.
 
+Appuyez sur `f` pour ouvrir les favoris et les sources récentes. Au démarrage sans adresse, l’outil rouvre la dernière source mémorisée si elle existe. [Sources mémorisées dans le guide d’utilisation](docs/usage.fr.md#sources-mémorisées)
+
 ![MyEasyToolkit affiche la liste des scripts d’un dossier, deux scripts cochés et le code du script surligné](docs/images/myeasytoolkit-terminal.png)
 
 ## Mettre à jour

@@ -11,7 +11,7 @@ myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 
 `myeasytoolkit update` met l’outil à jour hors APT ; voir le [guide de mise à jour](mise-a-jour.md). Pour ouvrir un hôte HTTP nommé `update`, indiquez son adresse complète : `https://update/`.
 
-Sans adresse, l’outil s’ouvre sur le dossier courant. `myeasytoolkit --help` résume les options et les raccourcis ; `?` affiche la même aide dans l’outil.
+Sans adresse, l’outil rouvre la source ouverte le plus récemment. Il ouvre le dossier courant si l’historique est vide. `myeasytoolkit --help` résume les options et les raccourcis. Appuyez sur `?` pour consulter la même aide dans l’outil.
 
 ## Choisir une source
 
@@ -26,6 +26,20 @@ Pour un dépôt privé, définissez la variable d’environnement facultative `M
 `o` modifie l’adresse d’un dépôt distant. Une erreur laisse l’adresse modifiable et indique sa cause.
 
 Les chargements n’immobilisent pas l’interface : une animation et la durée écoulée les signalent, `Échap` les annule. Un dossier distant déjà ouvert revient sans nouvelle demande ; `r` l’actualise.
+
+### Sources mémorisées
+
+Appuyez sur `f` ou cliquez sur **Favoris** (affiché `*` dans un terminal étroit) pour voir les favoris et les 12 dernières sources. Sélectionnez une ligne avec les flèches et appuyez sur `Entrée`, ou ouvrez-la en cliquant sur la ligne sélectionnée. Appuyez sur `a` ou cliquez sur **Ajouter ce dossier** pour mettre en favori le dossier derrière la fenêtre. Sélectionnez un favori marqué d’un `*` et appuyez sur `d` ou cliquez sur **Retirer le favori** pour le retirer des favoris.
+
+L’historique est mis à jour lorsqu’une source s’ouvre avec succès. Le bouton **Local** ou `1` ouvre le dossier de travail. Pour passer outre l’historique depuis la ligne de commande, indiquez une adresse au démarrage.
+
+| Système | Fichier de configuration |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/myeasytoolkit/sources.json`, avec `~/.config/myeasytoolkit/sources.json` par défaut |
+| macOS | `~/Library/Application Support/myeasytoolkit/sources.json` |
+| Windows | `%APPDATA%\MyEasyToolkit\sources.json` |
+
+Le fichier contient les adresses des dossiers. Connectez-vous de nouveau lorsqu’une source protégée demande des identifiants.
 
 ## Trouver un script
 

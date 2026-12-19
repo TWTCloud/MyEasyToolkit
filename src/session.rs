@@ -1,5 +1,12 @@
 //! The interactive session: terminal setup, event loop, and the only place that runs scripts.
-use crate::{app::App, console, update, view::draw};
+use crate::{
+    app::{App, Tone},
+    console, paths,
+    saved_sources::SavedSources,
+    texts::t,
+    update,
+    view::draw,
+};
 use crossterm::{
     cursor::Show,
     event::{
@@ -21,7 +28,15 @@ use std::{
 
 pub fn launch(address: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new()?;
+    let saved = paths::config_directory()
+        .map(SavedSources::load)
+        .transpose();
+    let read_failed = saved.is_err();
+    app.saved_sources = saved.ok().flatten().unwrap_or_default();
     app.start(address);
+    if read_failed {
+        app.say(Tone::Failure, t().saved_sources_read_failed);
+    }
     app.releases = Some(update::announcements());
     restore_on_panic();
     let result = interact(&mut app);

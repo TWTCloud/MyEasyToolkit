@@ -101,11 +101,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 fn draw_header(painter: &mut Painter, app: &App, area: Rect) {
     let theme = painter.theme;
     let t = t();
-    let mut brand = vec![piece(" ", Style::new())];
+    let mut brand = Vec::new();
+    if area.width >= 26 {
+        brand.push(piece(" ", Style::new()));
+    }
     if area.width >= 50 {
         brand.push(piece("MyEasyToolkit    ", theme.accent()));
     }
-    let gap = if area.width >= 32 { 3 } else { 1 };
+    let gap = if area.width >= 42 { 3 } else { 1 };
     let mut rest = painter.line(area, brand);
     for (index, source) in SOURCES.into_iter().enumerate() {
         let focused = app.focus == Focus::Sources && app.focus_index == index;
@@ -118,7 +121,27 @@ fn draw_header(painter: &mut Painter, app: &App, area: Rect) {
             parts[2].style = theme.strong().add_modifier(Modifier::UNDERLINED);
         }
         rest = painter.group(rest, parts, Target::Source(source));
-        rest = shift(rest, gap);
+        if index + 1 < SOURCES.len() {
+            rest = shift(rest, gap);
+        }
+    }
+    let focused = app.focus == Focus::Sources && app.focus_index == SOURCES.len();
+    let key = key_label(keys(Command::SavedSources)[0]);
+    let label = (t.command)(Command::SavedSources);
+    if usize::from(rest.width) >= width(&key) + width(label) + 1 + usize::from(gap) {
+        let parts = painter.shortcut(&key, label, focused);
+        rest = painter.group(shift(rest, gap), parts, Target::SavedSources);
+    } else {
+        let style = if focused {
+            theme.focused()
+        } else {
+            theme.accent()
+        };
+        let gap = gap.min(rest.width.saturating_sub(1));
+        rest = painter.line(
+            shift(rest, gap),
+            vec![piece("*", style).on(Target::SavedSources)],
+        );
     }
     let version = piece(concat!("v", env!("CARGO_PKG_VERSION"), " "), theme.dim());
     painter.split_line(rest, Vec::new(), vec![version]);

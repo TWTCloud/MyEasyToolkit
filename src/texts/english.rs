@@ -33,6 +33,13 @@ pub static ENGLISH: Texts = Texts {
         Source::Http => "HTTP",
         Source::Github => "GitHub",
     },
+    saved_sources_title: "Favorites and recent sources",
+    saved_sources_empty: "No saved sources.",
+    saved_sources_in_memory: "Sources are saved for this session only.",
+    saved_sources_read_failed: "Could not read the saved sources.",
+    saved_sources_write_failed: "Could not save the sources.",
+    favorite_current: "Add this folder",
+    remove_favorite: "Remove favorite",
     address_title: |source| match source {
         Source::Github => "Open a GitHub repository",
         _ => "Open an HTTP repository",
@@ -402,6 +409,7 @@ pub static ENGLISH: Texts = Texts {
         Topic::Filter => "Show everything, or only compatible scripts",
         Topic::Refresh => "Refresh the folder",
         Topic::Sources => "Open a source: local, HTTP or GitHub",
+        Topic::SavedSources => "Open favorites and recent sources",
         Topic::Address => "Change the address of the repository",
         Topic::Toggle => "Select the script: the number gives the running order",
         Topic::Run => "Run the selected scripts, or else the highlighted one",
@@ -432,6 +440,7 @@ pub static ENGLISH: Texts = Texts {
         Command::Quit => "Quit",
         Command::Back => "Cancel",
         Command::Address => "Address",
+        Command::SavedSources => "Saved",
         Command::Filter => "Filter",
         Command::Glyphs => "Symbols",
         _ => "",
@@ -465,7 +474,7 @@ Usage: myeasytoolkit [ADDRESS]
 Find a Bash or PowerShell script, read its code, then run it.
 
 Examples
-  myeasytoolkit                                   the current folder
+  myeasytoolkit                                   the last source or the current folder
   myeasytoolkit https://github.com/community-scripts/ProxmoxVE
   myeasytoolkit https://scripts.example.com/tools/
 

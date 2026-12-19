@@ -28,6 +28,7 @@ fn run_interactive_failure(batch: bool) {
 
 fn check_interactive_failure(batch: bool) {
     let directory = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
     let (filename, script) = if cfg!(windows) {
         ("test.ps1", "if ($null -ne [Environment]::GetEnvironmentVariable('MET_GITHUB_TOKEN')) { exit 83 }\n$answer = Read-Host 'REPONSE?'\n[Console]::Error.WriteLine(\"ERREUR: $answer\")\nexit 1\n")
     } else {
@@ -44,6 +45,9 @@ fn check_interactive_failure(batch: bool) {
         .unwrap();
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_myeasytoolkit"));
     command.cwd(directory.path());
+    command.env("HOME", profile.path());
+    command.env("APPDATA", profile.path());
+    command.env("XDG_CONFIG_HOME", profile.path());
     command.env("TERM", "xterm-256color");
     command.env("LC_ALL", "fr_FR.UTF-8");
     command.env("MYEASYTOOLKIT_NO_UPDATE_CHECK", "1");

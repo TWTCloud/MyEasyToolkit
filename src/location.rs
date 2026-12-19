@@ -1,7 +1,7 @@
 use crate::repository::{github_contents, github_ref};
 use url::Url;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Local,
     Http,

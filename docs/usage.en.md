@@ -11,7 +11,7 @@ myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 
 `myeasytoolkit update` updates the tool outside APT; see the [update guide](mise-a-jour.en.md). To open an HTTP host named `update`, give its full address: `https://update/`.
 
-Without an address, the tool opens the current folder. `myeasytoolkit --help` sums up the options and the shortcuts; `?` shows the same help inside the tool.
+Without an address, the tool reopens the most recently opened source. It opens the current folder when the history is empty. `myeasytoolkit --help` sums up the options and shortcuts. Press `?` for the same help inside the tool.
 
 ## Choose a source
 
@@ -26,6 +26,20 @@ For a private repository, set the optional `MET_GITHUB_TOKEN` environment variab
 `o` changes the address of a remote repository. After an error, the address stays editable and the cause is shown.
 
 Loading never blocks the interface: an animation and the elapsed time show it, and `Esc` cancels it. A remote folder you already opened comes back without a new request; `r` refreshes it.
+
+### Saved sources
+
+Press `f` or click **Saved** (shown as `*` in narrow terminals) to see favorites and the 12 most recent sources. Select a row with the arrows and press `Enter`, or click the selected row to open it. Press `a` or click **Add this folder** to save the folder behind the dialog as a favorite. Select a favorite marked with `*` and press `d` or click **Remove favorite** to remove it from favorites.
+
+The history is updated when a source opens successfully. The **Local** button or `1` opens the working directory. To override the history from the command line, specify an address when starting the tool.
+
+| System | Configuration file |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/myeasytoolkit/sources.json`, with `~/.config/myeasytoolkit/sources.json` as the default |
+| macOS | `~/Library/Application Support/myeasytoolkit/sources.json` |
+| Windows | `%APPDATA%\MyEasyToolkit\sources.json` |
+
+The file contains folder addresses. Sign in again when a protected source requests credentials.
 
 ## Find a script
 

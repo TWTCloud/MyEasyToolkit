@@ -93,6 +93,13 @@ pub struct Texts {
     pub address_with_parameters: Fixed,
     pub not_a_github_address: Fixed,
     pub not_a_github_repository: Fixed,
+    pub saved_sources_title: &'static str,
+    pub saved_sources_empty: &'static str,
+    pub saved_sources_in_memory: &'static str,
+    pub saved_sources_read_failed: &'static str,
+    pub saved_sources_write_failed: &'static str,
+    pub favorite_current: &'static str,
+    pub remove_favorite: &'static str,
 
     // Credentials
     pub login_title: fn(&str) -> String,
