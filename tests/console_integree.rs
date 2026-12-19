@@ -57,7 +57,9 @@ fn check_interactive_failure(batch: bool, with_options: bool) {
     command.cwd(directory.path());
     command.env("HOME", profile.path());
     command.env("APPDATA", profile.path());
+    command.env("LOCALAPPDATA", profile.path());
     command.env("XDG_CONFIG_HOME", profile.path());
+    command.env("XDG_STATE_HOME", profile.path());
     command.env("TERM", "xterm-256color");
     command.env("LC_ALL", "fr_FR.UTF-8");
     command.env("MYEASYTOOLKIT_NO_UPDATE_CHECK", "1");
@@ -161,6 +163,35 @@ fn check_interactive_failure(batch: bool, with_options: bool) {
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait().unwrap() {
             assert!(status.success());
+            let journal = if cfg!(windows) {
+                "MyEasyToolkit/journal"
+            } else if cfg!(target_os = "macos") {
+                "Library/Application Support/myeasytoolkit/journal"
+            } else {
+                "myeasytoolkit/journal"
+            };
+            let records = std::fs::read_dir(profile.path().join(journal))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(records.len(), 1);
+            let raw = std::fs::read_to_string(records[0].path()).unwrap();
+            let entry: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(entry["script"], filename);
+            assert_eq!(entry["result"]["exit_code"], 1);
+            assert!(entry["result"]["duration_ms"].is_u64());
+            for value in [
+                "bonjour",
+                "hello world",
+                "MET_OPTIONS_TEST",
+                "env=value",
+                "local-test-value",
+            ] {
+                assert!(
+                    !raw.contains(value),
+                    "Valeur d'exécution ou d'authentification consignée"
+                );
+            }
             return;
         }
         thread::sleep(Duration::from_millis(50));

@@ -4,6 +4,7 @@ use crate::{
     console::Outcome,
     description,
     input::Input,
+    journal::{self, Journal, ResultStatus},
     location::{is_within, location_label, short_label, source_for, Source},
     mouse::Zones,
     repository::{github_root, github_url, normalize_url, Entry, FetchError, Repository, Tree},
@@ -154,6 +155,7 @@ pub enum Dialog {
         options: HashMap<Url, RunOptions>,
     },
     Report(Report),
+    Journal(Reader),
     Output {
         name: String,
         text: String,
@@ -298,6 +300,8 @@ pub struct App {
     pub stop_on_error: bool,
     pub series: Option<Series>,
     run: Option<Run>,
+    pub journal: Option<Journal>,
+    journal_write_failed: bool,
 
     pub zones: Zones,
     pub hover: Option<(u16, u16)>,
@@ -347,6 +351,8 @@ impl App {
             stop_on_error: true,
             series: None,
             run: None,
+            journal: None,
+            journal_write_failed: false,
             zones: Zones::default(),
             hover: None,
             dragging: false,
@@ -1473,6 +1479,15 @@ impl App {
     }
 
     pub fn finish_run(&mut self, run: Run, outcome: Result<Outcome, Problem>) {
+        if let Some(journal) = &self.journal {
+            let result = match &outcome {
+                Ok(outcome) => ResultStatus::exited(outcome.code, outcome.duration),
+                Err(_) => ResultStatus::NoExitStatus,
+            };
+            if journal.record(&run.entry, result).is_err() {
+                self.journal_write_failed = true;
+            }
+        }
         self.needs_clear = true;
         // The next reading must see the script as it is then.
         self.codes.remove(&run.entry.url);
@@ -1600,6 +1615,54 @@ impl App {
             }
         };
         self.push(dialog);
+    }
+
+    pub fn show_journal(&mut self) {
+        let text = t();
+        let mut lines = Vec::new();
+        if self.journal_write_failed {
+            lines.push(text.journal_not_written.to_owned());
+            lines.push(String::new());
+        }
+        match self
+            .journal
+            .as_ref()
+            .and_then(|journal| journal.records().ok())
+        {
+            Some(records) if records.is_empty() => lines.push(text.journal_empty.to_owned()),
+            Some(records) => {
+                for record in records {
+                    let result = match record.result {
+                        ResultStatus::Exited {
+                            exit_code,
+                            duration_ms,
+                        } => format!(
+                            "{} · {}",
+                            (text.exit_code)(exit_code),
+                            (text.duration)(Duration::from_millis(duration_ms))
+                        ),
+                        ResultStatus::NoExitStatus => text.journal_no_exit_status.to_owned(),
+                    };
+                    let timestamp = journal::single_line(&record.recorded_at_utc);
+                    let seconds = timestamp
+                        .split_once('.')
+                        .map_or(timestamp.as_str(), |(head, _)| head);
+                    lines.extend([
+                        format!(
+                            "{} UTC  {}",
+                            seconds.replace('T', " "),
+                            journal::single_line(&record.script)
+                        ),
+                        result,
+                        journal::single_line(&record.source),
+                        String::new(),
+                    ]);
+                }
+            }
+            None => lines.push(text.journal_unavailable.to_owned()),
+        }
+        let reader = Reader::new(lines.into_iter().map(Line::Output).collect());
+        self.push(Dialog::Journal(reader));
     }
 
     // ---- Dialogs, focus and messages ------------------------------------------------------

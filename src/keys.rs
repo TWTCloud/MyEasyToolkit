@@ -24,6 +24,7 @@ pub enum Command {
     Search,
     Run,
     Clear,
+    Journal,
     Filter,
     Refresh,
     Address,
@@ -53,6 +54,7 @@ pub const BINDINGS: &[(Command, &[KeyCode])] = &[
     (Command::Search, &[char('/')]),
     (Command::Run, &[char('x')]),
     (Command::Clear, &[char('c')]),
+    (Command::Journal, &[char('J')]),
     (Command::Filter, &[char('t')]),
     (Command::Refresh, &[char('r')]),
     (Command::Address, &[char('o')]),
@@ -99,6 +101,7 @@ pub enum Topic {
     Clear,
     ReorderSeries,
     RemoveFromSeries,
+    Journal,
     Scroll,
     Execute,
     RunOptions,
@@ -174,6 +177,7 @@ pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
             (Topic::ReorderSeries, Keys::Other(&[SERIES_UP, SERIES_DOWN])),
             (Topic::RemoveFromSeries, Keys::Other(&[SERIES_REMOVE])),
             (Topic::StopOnError, Keys::Other(&[STOP_ON_ERROR])),
+            (Topic::Journal, Keys::Of(&[Command::Journal])),
         ],
     ),
     (
@@ -296,6 +300,7 @@ pub fn actions(app: &App) -> Vec<Command> {
     if app.active_source() != Source::Local {
         actions.push(Command::Address);
     }
+    actions.push(Command::Journal);
     actions
 }
 
@@ -378,7 +383,9 @@ pub fn buttons(app: &App, dialog: &Dialog) -> Vec<Button> {
             Button::new(KeyCode::Esc, t.close),
             Button::new(RETRY, t.retry),
         ],
-        Dialog::Problem { .. } | Dialog::Help(_) => vec![Button::new(KeyCode::Esc, t.close)],
+        Dialog::Problem { .. } | Dialog::Journal(_) | Dialog::Help(_) => {
+            vec![Button::new(KeyCode::Esc, t.close)]
+        }
         Dialog::Quit => vec![
             Button::new(KeyCode::Esc, t.stay),
             Button::new(char('q'), t.quit),
@@ -486,6 +493,7 @@ impl App {
             Command::Search => self.focus(Focus::Search),
             Command::Run => self.confirm_run(),
             Command::Clear => self.clear_selection(),
+            Command::Journal => self.show_journal(),
             Command::Filter => self.toggle_filter(),
             Command::Refresh => self.refresh(),
             Command::Address => match self.current.as_ref().map(source_for) {
@@ -744,6 +752,7 @@ impl App {
             (
                 Dialog::Script(Sheet { reader, .. })
                 | Dialog::Output { reader, .. }
+                | Dialog::Journal(reader)
                 | Dialog::Help(reader),
                 KeyCode::Up
                 | KeyCode::Down
@@ -842,6 +851,7 @@ impl App {
                 | Dialog::Options(_)
                 | Dialog::Series { .. }
                 | Dialog::Report(_)
+                | Dialog::Journal(_)
                 | Dialog::Output { .. }
                 | Dialog::Problem { .. }
                 | Dialog::Help(_)

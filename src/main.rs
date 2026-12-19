@@ -7,6 +7,7 @@ mod console;
 mod description;
 mod dialogs;
 mod input;
+mod journal;
 mod keys;
 mod location;
 mod mouse;

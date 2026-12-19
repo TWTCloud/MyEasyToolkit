@@ -223,6 +223,12 @@ pub struct Texts {
     pub series_summary: fn(usize, usize, usize) -> String,
     pub not_run: &'static str,
 
+    pub journal_title: &'static str,
+    pub journal_empty: &'static str,
+    pub journal_unavailable: &'static str,
+    pub journal_not_written: &'static str,
+    pub journal_no_exit_status: &'static str,
+
     // Execution
     pub running: &'static str,
     pub finished: &'static str,

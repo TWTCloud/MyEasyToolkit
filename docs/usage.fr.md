@@ -120,6 +120,20 @@ L’historique est limité à 10 000 lignes et reste en mémoire, sauf si vous l
 
 Sur Windows, les scripts `.ps1` confirmés sont lancés avec une politique d’exécution `Bypass` limitée au processus PowerShell du script. L’outil ne modifie pas la politique enregistrée pour l’utilisateur ou la machine ; une stratégie de groupe peut toutefois imposer une politique prioritaire.
 
+## Journal des exécutions
+
+Dans le navigateur, ouvrez le journal avec `J`. Utilisez les flèches, les touches de page ou la molette pour parcourir les tentatives en commençant par les plus récentes.
+
+Chaque tentative de lancement confirmée consigne le script, sa source et l’heure de consignation en UTC. Le journal indique la durée et le code de sortie quand ils sont disponibles. Il signale aussi les échecs au lancement. Pour une source HTTP, il conserve le schéma, l’hôte, le port et le chemin. Pour enregistrer la sortie séparément, appuyez sur `s` lorsqu’elle est affichée après l’exécution ou après l’avoir ouverte depuis le bilan de série.
+
+Chaque entrée est enregistrée dans un fichier JSON distinct dans votre profil.
+
+| Système | Dossier du journal |
+| --- | --- |
+| Linux | `$XDG_STATE_HOME/myeasytoolkit/journal`, ou `~/.local/state/myeasytoolkit/journal` par défaut |
+| macOS | `~/Library/Application Support/myeasytoolkit/journal` |
+| Windows | `%LOCALAPPDATA%\MyEasyToolkit\journal` |
+
 ## Dépôts HTTP protégés
 
 Les identifiants Basic sont demandés lors d’une réponse 401. Ils restent en mémoire pendant la session et ne sont envoyés qu’en HTTPS, sauf sur localhost pour les tests. Un serveur qui les demande sans HTTPS est refusé avant toute saisie.

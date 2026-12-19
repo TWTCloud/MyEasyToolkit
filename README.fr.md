@@ -25,6 +25,8 @@ Appuyez sur `f` pour ouvrir les favoris et les sources récentes. Au démarrage 
 
 ![MyEasyToolkit affiche la liste des scripts d’un dossier, deux scripts cochés et le code du script surligné](docs/images/myeasytoolkit-terminal.png)
 
+Dans le navigateur, `J` ouvre le journal des exécutions avec la source du script, sa durée et son code de sortie.
+
 ## Mettre à jour
 
 | Installation | Commande |

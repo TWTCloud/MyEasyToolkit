@@ -747,7 +747,7 @@ fn draw_status(painter: &mut Painter, app: &App, areas: &Areas) {
 }
 
 /// Order on screen, whatever the order in which actions give up their place.
-const ACTION_ORDER: [Command; 12] = [
+const ACTION_ORDER: [Command; 13] = [
     Command::Back,
     Command::Open,
     Command::Toggle,
@@ -758,6 +758,7 @@ const ACTION_ORDER: [Command; 12] = [
     Command::Parent,
     Command::Refresh,
     Command::Address,
+    Command::Journal,
     Command::Help,
     Command::Quit,
 ];

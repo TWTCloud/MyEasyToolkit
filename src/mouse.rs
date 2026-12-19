@@ -111,6 +111,7 @@ impl App {
             Some(Overlay { dialog, .. }) => match dialog {
                 Dialog::Script(Sheet { reader, .. })
                 | Dialog::Output { reader, .. }
+                | Dialog::Journal(reader)
                 | Dialog::Help(reader) => reader.scroll_by(delta),
                 Dialog::SavedSources { .. } => self.move_saved_cursor(delta),
                 Dialog::Options(editor) if editor.field.is_none() => {
