@@ -477,7 +477,8 @@ pub static ENGLISH: Texts = Texts {
         Topic::Rerun => "Script finished: read it again, then run it again",
         Topic::Back => "Cancel or go back",
         Topic::Zones => "Move from one area to the next",
-        Topic::Glyphs => "Change symbols: simple, emoji or ASCII",
+        Topic::Glyphs => "Cycle through symbols, including Nerd Font when enabled",
+        Topic::Compact => "Toggle compact list view",
         Topic::Help => "Show this help",
         Topic::Quit => "Quit",
         Topic::QuitNow => "Quit without confirmation",
@@ -498,6 +499,7 @@ pub static ENGLISH: Texts = Texts {
         Command::Filter => "Filter",
         Command::Glyphs => "Symbols",
         Command::Journal => "History",
+        Command::Compact => "Compact",
         _ => "",
     },
     show_all: "Show all",
@@ -545,6 +547,9 @@ Options
 Environment variables
   NO_COLOR=1                       interface without color
   MYEASYTOOLKIT_ASCII=1            ASCII symbols, without color
+  MYEASYTOOLKIT_THEME              ANSI palette: default, blue or amber
+  MYEASYTOOLKIT_GLYPHS=nerd        use Nerd Font Mono symbols
+  MYEASYTOOLKIT_COMPACT=1          start with the compact list view
   MYEASYTOOLKIT_NO_UPDATE_CHECK=1  do not look for a new version
   LC_ALL, LANG                     language: French (fr_FR), otherwise English
 

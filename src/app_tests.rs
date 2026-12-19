@@ -39,10 +39,7 @@ struct Screen {
 impl Screen {
     fn new(width: u16, height: u16) -> Self {
         let mut app = App::new().unwrap();
-        app.theme = Theme {
-            color: true,
-            glyphs: Glyphs::Symbols,
-        };
+        app.theme = Theme::from_variables(|_| None);
         app.interpreters = Interpreters {
             bash: Some(PathBuf::from("bash")),
             powershell: None,
@@ -756,7 +753,7 @@ fn filter_counts_what_it_hides_and_descriptions_are_shown() {
 #[test]
 fn every_command_of_the_action_bar_works_without_its_shortcut() {
     let folder = folder(&[("notes.md", ""), ("test.sh", "")]);
-    let mut screen = Screen::open(folder.path(), 120, 34);
+    let mut screen = Screen::open(folder.path(), 140, 34);
     screen.press(&[Tab]);
     let shown = screen.app.zones.actions();
     assert_eq!(shown.len(), actions(&screen.app).len());
@@ -873,6 +870,29 @@ fn colors_are_the_named_ones_and_disappear_on_request() {
 }
 
 #[test]
+fn named_palettes_color_folder_glyphs_without_painting_the_background() {
+    let folder = folder(&[("dossier/", ""), ("test.sh", "echo ok")]);
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    screen.press(&[Down]);
+    for (name, accent) in [
+        ("default", Color::Cyan),
+        ("blue", Color::LightBlue),
+        ("amber", Color::Yellow),
+        ("unknown", Color::Cyan),
+    ] {
+        screen.app.theme =
+            Theme::from_variables(|key| (key == "MYEASYTOOLKIT_THEME").then(|| name.into()));
+        screen.text();
+        let cells = &screen.buffer().content;
+        assert!(cells
+            .iter()
+            .any(|cell| cell.symbol() == "▸" && cell.fg == accent));
+        assert!(cells.iter().all(|cell| cell.bg == Color::Reset
+            && !matches!(cell.fg, Color::Rgb(..) | Color::Indexed(_))));
+    }
+}
+
+#[test]
 fn glyphs_can_be_replaced_down_to_plain_ascii() {
     let folder = folder(&[("dossier/", ""), ("test.sh", "echo ok")]);
     let mut screen = Screen::open(folder.path(), 110, 24);
@@ -887,6 +907,77 @@ fn glyphs_can_be_replaced_down_to_plain_ascii() {
     }
     screen.press(&[Char('i')]);
     assert!(screen.text().contains("▸ dossier/"));
+}
+
+#[test]
+fn nerd_font_is_opt_in_and_keeps_folders_and_scripts_aligned() {
+    let folder = folder(&[("dossier/", ""), ("test.sh", "echo ok")]);
+    let mut screen = Screen::open(folder.path(), 40, 12);
+    screen.app.theme =
+        Theme::from_variables(|key| (key == "MYEASYTOOLKIT_GLYPHS").then(|| "nerd".into()));
+    assert_eq!(screen.app.theme.glyphs, Glyphs::Nerd);
+    let text = screen.text();
+    assert!(text.contains("\u{f07b} dossier/"));
+    assert!(text.contains("\u{f120} test.sh"));
+    let folder = screen.zone(&Target::Row(screen.app.cursor));
+    let script = screen.zone(&Target::Row(screen.app.cursor + 1));
+    let start = (folder.x..folder.right())
+        .find(|x| screen.buffer()[(*x, folder.y)].symbol() == "d")
+        .unwrap();
+    assert_eq!(screen.buffer()[(start, script.y)].symbol(), "t");
+    for glyphs in [Glyphs::Symbols, Glyphs::Emoji, Glyphs::Ascii, Glyphs::Nerd] {
+        screen.press(&[Char('i')]);
+        assert_eq!(screen.app.theme.glyphs, glyphs);
+    }
+}
+
+#[test]
+fn compact_layout_gives_the_list_more_space_and_keeps_reading_reachable() {
+    let folder = tempfile::tempdir().unwrap();
+    for number in 0..30 {
+        std::fs::write(
+            folder.path().join(format!("script-{number:02}.sh")),
+            "echo ok",
+        )
+        .unwrap();
+    }
+    for (width, height, normal_rows, normal_width) in [(120, 24, 18, 63), (40, 12, 6, 38)] {
+        let mut screen = Screen::open(folder.path(), width, height);
+        let target = Target::Row(screen.app.cursor);
+        assert_eq!(screen.zone(&target).width, normal_width);
+        assert_eq!(screen.app.page, normal_rows);
+        assert_eq!(
+            screen.app.zones.find(&Target::Preview).is_some(),
+            width >= 100
+        );
+        screen.press(&[Char('m')]);
+        assert_eq!(screen.zone(&target).width, width - 2);
+        assert_eq!(screen.app.page, normal_rows + 1);
+        assert!(screen.app.zones.find(&Target::Preview).is_none());
+        screen.click(target);
+        assert!(matches!(screen.dialog(), Some(Dialog::Script(_))));
+        assert!(screen.text().contains("echo ok"));
+        screen.press(&[Enter]);
+        assert!(screen.dialog().is_none());
+        assert!(screen.app.next_run().is_none());
+        screen.press(&[Enter]);
+        assert!(matches!(screen.dialog(), Some(Dialog::Script(_))));
+        assert!(screen.app.next_run().is_none());
+    }
+}
+
+#[test]
+fn compact_mode_can_be_switched_by_mouse_when_the_action_bar_has_room() {
+    let folder = folder(&[("test.sh", "echo ok")]);
+    let mut screen = Screen::open(folder.path(), 140, 24);
+    screen.click(Target::Command(Command::Compact));
+    assert!(screen.app.theme.compact);
+    let action = screen.zone(&Target::Command(Command::Compact));
+    assert!(screen.buffer()[(action.right() - 1, action.y)]
+        .modifier
+        .contains(Modifier::UNDERLINED));
+    screen.click(Target::Command(Command::Compact));
+    assert!(!screen.app.theme.compact);
 }
 
 #[test]
