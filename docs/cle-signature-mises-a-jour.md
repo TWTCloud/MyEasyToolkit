@@ -44,14 +44,14 @@ Choisissez un mot de passe différent pour chaque clé. L’option `-E` est néc
 3. Sauvegardez les deux fichiers `.key` hors ligne, leurs mots de passe séparément, puis effacez-les de la machine. Ne committez jamais un fichier `.key`.
 4. Après fusion sur `main`, lancez le workflow « Verify distribution signing key ». Il signe un fichier d’essai et le vérifie avec les clés du dépôt, sans rien publier.
 
-La publication s’arrête dès le premier job si aucune clé publique n’est intégrée, et au job `sign-updates` si un secret manque ou si la clé ne correspond à aucune clé intégrée. Rien n’est publié dans ces cas.
+Le build de distribution exige une clé publique intégrée. Le job de signature dans `prod` exige les secrets et une signature compatible avec une clé intégrée avant toute publication.
 
 ## Remplacer la clé active
 
 **Rotation prévue**
 
-1. Créez une nouvelle clé de secours et ajoutez sa partie publique au fichier. Publiez cette version avec la clé active actuelle.
-2. Mettez l’ancienne clé de secours dans les deux secrets : elle devient la clé active. Publiez.
+1. Créez une nouvelle clé de secours et ajoutez sa partie publique au fichier. Essayez le candidat signé avec la clé active actuelle dans `test`, puis promouvez-le en `stable`.
+2. Mettez l’ancienne clé de secours dans les deux secrets pour qu’elle devienne la clé active. Suivez le même parcours test puis stable. [Procédure de promotion](distribution.md#promouvoir-en-stable)
 3. Une fois cette publication vérifiée, détruisez toutes les sauvegardes de l’ancienne clé active et de son mot de passe : les installations qui n’ont pas été mises à jour l’acceptent encore.
 4. Retirez l’ancienne clé publique du fichier dans une version ultérieure.
 
@@ -59,23 +59,15 @@ Une installation accepte la nouvelle clé active si sa version contenait déjà 
 
 **Clé compromise**
 
-La clé active ne vit qu’en CI : une fuite vient probablement de l’environnement `prod`, qui contient aussi la clé APT et le jeton de déploiement du site. Ne chargez pas la clé de secours dans cet environnement, elle serait exposée à son tour.
+La clé active ne vit qu’en CI. Une fuite peut toucher l’environnement `prod`, qui contient aussi les clés APT et le jeton de déploiement du site. Gardez la clé de secours hors ligne pendant l’enquête et le rétablissement de l’environnement.
 
 1. **Contenir.** Suspendez les publications. Supprimez `UPDATE_SIGNING_KEY` et `UPDATE_SIGNING_PASSWORD`, puis remplacez tous les autres secrets de `prod`. Pour la clé APT, suivez [la procédure d’incident APT](incident-cle-apt.md).
 2. **Auditer.** Passez en revue les exécutions des workflows, les modifications de `.github/workflows/`, les accès au dépôt et les publications récentes. Ne continuez qu’une fois l’origine de la fuite connue et corrigée.
 3. **Préparer la version corrective.** Créez une nouvelle clé active hors ligne. Dans `packaging/update-signing-keys.pub`, remplacez la clé compromise par sa partie publique et gardez la clé de secours. Augmentez la version, puis fusionnez.
-4. **Signer hors ligne avec la clé de secours.** Lancez « Publish validated release » : sans les secrets de mise à jour, l’exécution construit les archives puis s’arrête à `sign-updates`. Si l’audit laisse un doute sur la CI, construisez plutôt les archives sur une machine de confiance. Sur une machine Linux de confiance, dans `bash`, à la racine du dépôt et sur le commit publié :
-
-   ```bash
-   gh run download ID_EXECUTION --repo TWTCloud/MyEasyToolkit --pattern 'release-*' --dir telechargement
-   mkdir release-artifacts && cp telechargement/*/* release-artifacts/
-   read -rsp 'Mot de passe de la clé de secours : ' UPDATE_SIGNING_PASSWORD && export UPDATE_SIGNING_PASSWORD
-   UPDATE_SIGNING_KEY="$(cat secours.key)" bash packaging/sign-updates.sh release-artifacts VERSION
-   ```
-
-5. **Publier à la main.** La CI ne sait pas reprendre un manifeste signé ailleurs. Rejouez sur cette machine les étapes du job `publish` à partir de « Create corresponding source archive », avec la nouvelle clé APT. Ce parcours n’a pas encore été répété de bout en bout : faites-le une fois avec des clés jetables avant d’en avoir besoin.
-6. **Prévenir les utilisateurs** par un canal indépendant du serveur de téléchargement. Tant qu’une installation n’est pas mise à jour, elle accepte encore la clé compromise ; un attaquant doit aussi contrôler ce que sert le serveur pour en profiter.
-7. **Rétablir la CI.** Chargez la nouvelle clé active dans `prod` seulement ensuite. Dès la première version qu’elle signe, les installations qui n’ont pas reçu la version corrective devront être réinstallées : laissez-leur le temps de la recevoir, en continuant si besoin à signer hors ligne.
+4. **Rétablir la signature.** Une fois `prod` rétabli, décider avec William si la clé de secours peut signer le candidat correctif par la chaîne normale. Les installations qui connaissent déjà cette clé pourront vérifier le candidat. Une réinstallation est nécessaire pour les installations sans clé intacte en commun.
+5. **Essayer puis promouvoir le candidat.** La chaîne vérifie le run push de `main` et signe dans `prod`. Vérifiez la version corrective dans `test` avant sa promotion. [Procédure de promotion](distribution.md#promouvoir-en-stable)
+6. **Prévenir les utilisateurs** par un canal indépendant du serveur de téléchargement. Tant qu’une installation accepte la clé compromise, un attaquant qui contrôle ce que sert le serveur peut fournir une mise à jour signée avec cette clé.
+7. **Activer la nouvelle clé.** Une fois la version corrective largement installée, chargez la nouvelle clé active dans `prod`. Les versions qui ne connaissent pas encore cette clé devront être réinstallées.
 
 Si les deux clés sont perdues ou compromises, seule une réinstallation rétablit la confiance.
 
