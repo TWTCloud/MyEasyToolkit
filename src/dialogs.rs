@@ -56,6 +56,14 @@ pub fn draw(painter: &mut Painter, app: &mut App) {
             draw_series(painter, app, *cursor, details, footer);
         }
         Dialog::Report(report) => draw_report(painter, app, report, footer),
+        Dialog::Journal(reader) => {
+            let page = Page {
+                title: t().journal_title.to_owned(),
+                ..Page::default()
+            };
+            let body = draw_page(painter, app, page, footer, Some(reader));
+            draw_reader(painter, reader, body, None);
+        }
         Dialog::Output { name, reader, .. } => {
             let page = Page {
                 title: (t().output_title)(name),

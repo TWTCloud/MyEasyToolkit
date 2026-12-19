@@ -10,6 +10,7 @@ crossterm = "0.29"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "underline-color", "layout-cache"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 scraper = "0.29"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 url = "2"
@@ -23,6 +24,7 @@ semver = "1"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 sys-locale = "0.3"
+time = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }

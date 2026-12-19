@@ -1,7 +1,9 @@
 //! The interactive session: terminal setup, event loop, and the only place that runs scripts.
 use crate::{
     app::{App, Tone},
-    console, paths,
+    console,
+    journal::Journal,
+    paths,
     saved_sources::SavedSources,
     texts::t,
     update,
@@ -33,6 +35,7 @@ pub fn launch(address: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
         .transpose();
     let read_failed = saved.is_err();
     app.saved_sources = saved.ok().flatten().unwrap_or_default();
+    app.journal = paths::state_directory().map(|directory| Journal::new(directory.join("journal")));
     app.start(address);
     if read_failed {
         app.say(Tone::Failure, t().saved_sources_read_failed);

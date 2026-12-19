@@ -120,6 +120,20 @@ The history is limited to 10,000 lines and stays in memory unless you save it.
 
 On Windows, confirmed `.ps1` scripts run with a `Bypass` execution policy limited to the PowerShell process of the script. The tool does not change the policy saved for the user or the machine; a group policy may still take precedence.
 
+## Execution history
+
+Press `J` in the browser to open the history. Use the arrows, page keys or mouse wheel to browse your most recent attempts first.
+
+Each confirmed launch attempt records the script, its source and the time when the record was written in UTC. The history shows the duration and exit code when available. It also shows failed launches. For an HTTP source, it keeps the scheme, host, port and path. To save the output separately, press `s` while the output is on screen after the run or after opening it from the batch report.
+
+Each entry is stored as a separate JSON file under your profile.
+
+| Platform | History directory |
+| --- | --- |
+| Linux | `$XDG_STATE_HOME/myeasytoolkit/journal`, or `~/.local/state/myeasytoolkit/journal` by default |
+| macOS | `~/Library/Application Support/myeasytoolkit/journal` |
+| Windows | `%LOCALAPPDATA%\MyEasyToolkit\journal` |
+
 ## Protected HTTP repositories
 
 Basic credentials are asked for after a 401 response. They stay in memory during the session and are only sent over HTTPS, except to localhost for tests. A server that asks for them without HTTPS is refused before you type anything.

@@ -25,6 +25,8 @@ Press `f` for favorites and recent sources. Starting without an address reopens 
 
 ![MyEasyToolkit showing the scripts of a folder, two of them checked, and the code of the highlighted one](docs/images/myeasytoolkit-terminal.png)
 
+Press `J` in the browser to view the saved execution history, with the script's source, duration and exit code.
+
 ## Update
 
 | Installation | Command |

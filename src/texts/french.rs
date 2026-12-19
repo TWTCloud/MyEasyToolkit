@@ -379,6 +379,12 @@ pub static FRENCH: Texts = Texts {
     },
     not_run: "non lancé",
 
+    journal_title: "Journal des exécutions",
+    journal_empty: "Aucune tentative d’exécution enregistrée.",
+    journal_unavailable: "Le journal des exécutions est inaccessible.",
+    journal_not_written: "Une tentative d’exécution n’a pas pu être enregistrée.",
+    journal_no_exit_status: "Échec du lancement ou de la console, sans code de sortie",
+
     running: "En cours",
     finished: "Terminé",
     failed: |code| format!("Échec (code {code})"),
@@ -438,6 +444,7 @@ pub static FRENCH: Texts = Texts {
         Topic::Clear => "Tout décocher, puis rétablir",
         Topic::ReorderSeries => "Dans la vérification, monter ou descendre le script surligné",
         Topic::RemoveFromSeries => "Dans la vérification, retirer le script surligné",
+        Topic::Journal => "Ouvrir le journal des exécutions",
         Topic::Scroll => "Faire défiler le code",
         Topic::Execute => "Exécuter, après lecture",
         Topic::RunOptions => "Configurer les arguments et variables de ce script",
@@ -468,6 +475,7 @@ pub static FRENCH: Texts = Texts {
         Command::SavedSources => "Favoris",
         Command::Filter => "Filtre",
         Command::Glyphs => "Symboles",
+        Command::Journal => "Journal",
         _ => "",
     },
     show_all: "Tout voir",

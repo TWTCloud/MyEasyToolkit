@@ -2,6 +2,7 @@
 use crate::{
     app::{Action, App, Dialog, Focus, Form, Overlay, StepResult, Tone},
     console::Outcome,
+    journal::{Journal, ResultStatus},
     keys::{actions, buttons, Command, SAVE},
     location::{location_label, Source, SOURCES},
     mouse::Target,
@@ -1378,6 +1379,80 @@ fn running_again_shows_the_code_first() {
 }
 
 #[test]
+fn history_records_attempts_without_canceled_or_skipped_scripts() {
+    let profile = tempfile::tempdir().unwrap();
+    let directory = profile.path().join("journal");
+    let scripts = folder(&[("a.sh", "echo a"), ("b.sh", "echo b"), ("c.sh", "echo c")]);
+    let mut screen = Screen::open(scripts.path(), 100, 24);
+    screen.app.journal = Some(Journal::new(directory.clone()));
+
+    screen.press(&[Enter, Esc, Char('J')]);
+    assert!(screen
+        .text()
+        .contains("Aucune tentative d’exécution enregistrée"));
+    assert!(!directory.exists());
+    screen.press(&[
+        Esc,
+        Char(' '),
+        Down,
+        Char(' '),
+        Down,
+        Char(' '),
+        Char('x'),
+        Char('x'),
+    ]);
+    assert_eq!(
+        screen.run(|name, _| match name {
+            "a.sh" => Ok(0),
+            "b.sh" => Err(Problem {
+                cause: "private runtime diagnostic".into(),
+                advice: String::new(),
+            }),
+            _ => panic!("une étape après un échec a été tentée"),
+        }),
+        2
+    );
+
+    let journal = Journal::new(directory.clone());
+    let records = journal.records().unwrap();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().any(|entry| entry.script == "a.sh"
+        && entry.result == ResultStatus::exited(0, Duration::from_secs(2))));
+    assert!(records
+        .iter()
+        .any(|entry| entry.script == "b.sh" && entry.result == ResultStatus::NoExitStatus));
+    for path in std::fs::read_dir(directory).unwrap() {
+        let saved = std::fs::read_to_string(path.unwrap().path()).unwrap();
+        assert!(!saved.contains("sortie 0"));
+        assert!(!saved.contains("private runtime diagnostic"));
+    }
+    screen.press(&[Esc, Char('J')]);
+    let text = screen.text();
+    assert!(text.contains("Journal des exécutions"));
+    assert!(text.contains("a.sh") && text.contains("code 0 · 2 s"));
+    assert!(text.contains("b.sh") && text.contains("sans code de sortie"));
+    assert!(!text.contains("c.sh"));
+}
+
+#[test]
+fn an_unwritable_journal_leaves_the_execution_result_intact() {
+    let profile = tempfile::tempdir().unwrap();
+    let directory = profile.path().join("journal");
+    std::fs::write(&directory, "fichier existant").unwrap();
+    let scripts = folder(&[("a.sh", "echo a")]);
+    let mut screen = Screen::open(scripts.path(), 100, 24);
+    screen.app.journal = Some(Journal::new(directory));
+
+    screen.press(&[Enter, Char('x')]);
+    assert_eq!(screen.run(|_, _| Ok(0)), 1);
+    assert!(screen.text().contains("a.sh : terminé"));
+    screen.press(&[Char('J')]);
+    let text = screen.text();
+    assert!(text.contains("Une tentative d’exécution n’a pas pu être enregistrée"));
+    assert!(text.contains("Le journal des exécutions est inaccessible"));
+}
+
+#[test]
 fn small_dialog_has_visible_and_clickable_buttons() {
     let folder = folder(&[("test.sh", "echo ok")]);
     let mut screen = Screen::open(folder.path(), 24, 16);
@@ -2135,6 +2210,13 @@ fn every_screen_speaks_english_without_cutting_it() {
     check(
         &[Esc, Char('2')],
         &["Address of the file index", "Esc Cancel   Enter Open"],
+    );
+    check(
+        &[Esc, Char('J')],
+        &[
+            "Execution history",
+            "The execution history cannot be opened",
+        ],
     );
 }
 

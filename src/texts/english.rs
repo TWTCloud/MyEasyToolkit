@@ -379,6 +379,12 @@ pub static ENGLISH: Texts = Texts {
     },
     not_run: "not run",
 
+    journal_title: "Execution history",
+    journal_empty: "No execution attempts have been recorded.",
+    journal_unavailable: "The execution history cannot be opened.",
+    journal_not_written: "An execution attempt could not be recorded.",
+    journal_no_exit_status: "Launch or console failed before reporting an exit code",
+
     running: "Running",
     finished: "Finished",
     failed: |code| format!("Failed (code {code})"),
@@ -438,6 +444,7 @@ pub static ENGLISH: Texts = Texts {
         Topic::Clear => "Deselect everything, then undo",
         Topic::ReorderSeries => "In the batch review, move the highlighted script up or down",
         Topic::RemoveFromSeries => "In the batch review, remove the highlighted script",
+        Topic::Journal => "Open the saved execution history",
         Topic::Scroll => "Scroll the code",
         Topic::Execute => "Run, after reading",
         Topic::RunOptions => "Set arguments and environment for this script",
@@ -468,6 +475,7 @@ pub static ENGLISH: Texts = Texts {
         Command::SavedSources => "Saved",
         Command::Filter => "Filter",
         Command::Glyphs => "Symbols",
+        Command::Journal => "History",
         _ => "",
     },
     show_all: "Show all",
