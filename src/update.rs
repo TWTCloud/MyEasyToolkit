@@ -291,7 +291,7 @@ fn parse_manifest(manifest: &[u8], file: &str) -> Result<Release, String> {
 }
 
 fn verify_artifact(release: &Release, content: &[u8]) -> Result<(), String> {
-    if format!("{:x}", Sha256::digest(content)) == release.sha256 {
+    if hex::encode(Sha256::digest(content)) == release.sha256 {
         Ok(())
     } else {
         Err((t().not_as_signed)(&release.file))
@@ -462,6 +462,18 @@ fn display(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artifact_matches_the_published_lowercase_hex_format() {
+        let release = Release {
+            version: Version::new(1, 0, 0),
+            file: "archive.tar.gz".to_owned(),
+            size: 3,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned(),
+        };
+        assert!(verify_artifact(&release, b"abc").is_ok());
+        assert!(verify_artifact(&release, b"abd").is_err());
+    }
 
     #[test]
     fn embedded_keys_are_readable() {

@@ -70,9 +70,9 @@ fn artifact(announced_version: &str) -> (Vec<u8>, Vec<u8>) {
 
 fn manifest(version: &str, file: &str, content: &[u8]) -> Vec<u8> {
     format!(
-        r#"{{"schema":1,"product":"myeasytoolkit","version":"{version}","artifacts":{{"{file}":{{"size":{},"sha256":"{:x}"}}}}}}"#,
+        r#"{{"schema":1,"product":"myeasytoolkit","version":"{version}","artifacts":{{"{file}":{{"size":{},"sha256":"{}"}}}}}}"#,
         content.len(),
-        Sha256::digest(content)
+        hex::encode(Sha256::digest(content))
     )
     .into_bytes()
 }
