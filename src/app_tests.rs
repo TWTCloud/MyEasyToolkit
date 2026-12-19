@@ -1501,6 +1501,44 @@ fn redraws_the_whole_interface_after_each_execution() {
 }
 
 #[test]
+#[cfg(unix)]
+fn sudo_stays_off_by_default_and_restarts_the_confirmation_timer() {
+    let folder = folder(&[("a.sh", "printf 'hello\\n'")]);
+    let mut screen = Screen::open(folder.path(), 60, 18);
+    screen.loaded();
+    screen.press(&[Enter]);
+    screen.loaded();
+    if let Some(Overlay {
+        dialog: Dialog::Script(sheet),
+        ..
+    }) = screen.app.overlays.last_mut()
+    {
+        assert!(!sheet.elevate);
+        // The confirmation behaviour is independent of sudo's installation and policy.
+        sheet.sudo_available = true;
+    }
+    screen.press(&[Char('u')]);
+    assert!(screen.text().contains("administrateur (root)"));
+    screen.app.key(KeyEvent::new(Char('x'), KeyModifiers::NONE));
+    assert!(screen.app.next_run().is_none());
+    screen.press(&[Char('a'), Char('v')]);
+    screen.app.paste("TEST_VAR");
+    screen.press(&[Enter]);
+    screen.app.paste("test value");
+    screen.press(&[Enter, Char('s'), Char('x')]);
+    assert!(screen.app.next_run().is_none());
+    assert!(screen.text().contains("Retirez les variables saisies"));
+    screen.press(&[Char('a'), KeyCode::Delete, Char('s')]);
+    screen.press(&[Char('x')]);
+    assert!(screen.app.next_run().unwrap().elevate);
+
+    screen.press(&[Enter]);
+    screen.loaded();
+    screen.press(&[Char('x')]);
+    assert!(!screen.app.next_run().unwrap().elevate);
+}
+
+#[test]
 fn script_options_keep_literal_values_and_require_a_new_confirmation() {
     let folder = folder(&[("a.sh", "printf 'hello\\n'")]);
     let mut screen = Screen::open(folder.path(), 40, 12);
@@ -2190,7 +2228,7 @@ fn every_screen_speaks_english_without_cutting_it() {
     );
     check(
         &[Esc, Down, Enter],
-        &["Run this script with your permissions?  Esc Back   x Run"],
+        &["Run this script with your permissions?", "Esc Back   x Run"],
     );
     check(
         &[Esc, Char(' '), Char('x')],

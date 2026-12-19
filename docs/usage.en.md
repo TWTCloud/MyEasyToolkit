@@ -86,6 +86,18 @@ On the script confirmation screen, press `a` or click **Options**. Add one argum
 
 For a batch, open a script from the review with Enter, configure it, and return to the list. Each script receives only its own options for that confirmation. Options are kept in memory for the current confirmation.
 
+### Request administrator permissions on Unix
+
+When a trusted system `sudo` and interpreter are available, press `u` or click the **sudo** button in the single-script confirmation. The screen identifies the requested root permissions. Review the code and confirm with `x`. `sudo` prompts in the console when required. After authentication, the privileged process verifies the confirmed bytes in a private copy, including for local scripts. Arguments work with `sudo`. The environment variables set in **Options** are available for runs with your account's permissions. Each new confirmation starts with your account's permissions.
+
+### Open a script directly from the command line
+
+```sh
+myeasytoolkit run https://scripts.example.com/tools/backup.sh
+```
+
+Use a `.sh` or `.ps1` file URL over HTTP(S), an absolute `file://` URL, or a GitHub `blob/<branch>/<file>` link. The GitHub API uses `MET_GITHUB_TOKEN` if supplied. `run` requires an interactive terminal and opens the same code and confirmation screen as the explorer. Canceling with `Enter` or `Esc` returns status 130. Closing a read error returns 1. After execution, close the console to return the script's exit status.
+
 ### Describe a script
 
 Put a UTF-8 text file `backup.txt` beside `backup.sh` or `backup.ps1`. Its first non-empty line is the summary shown in the list; the full text appears above the code. It is limited to 32 KiB. It is displayed, never run, and can be misleading: only the code counts.

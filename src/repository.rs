@@ -91,6 +91,10 @@ pub fn normalize_url(input: &str) -> Result<Url, Problem> {
 /// name spans several URL segments is resolved during the background load.
 pub fn github_url(input: &str) -> Result<Url, Problem> {
     let url = normalize_url(input)?;
+    github_page(&url, "tree")
+}
+
+fn github_page(url: &Url, marker: &str) -> Result<Url, Problem> {
     if url.scheme() != "https" || url.host_str() != Some("github.com") || url.port().is_some() {
         return Err(t().not_a_github_address.problem());
     }
@@ -109,31 +113,71 @@ pub fn github_url(input: &str) -> Result<Url, Problem> {
     {
         return Err(t().not_a_github_repository.problem());
     }
-    let (reference, folder) = match suffix {
-        [] => (None, &[][..]),
-        ["tree", reference, folder @ ..] => (Some(decode_segment(reference)), folder),
+    let directory = marker == "tree";
+    let (reference, path) = match suffix {
+        [] if directory => (None, &[][..]),
+        [kind, reference, path @ ..] if *kind == marker && (directory || !path.is_empty()) => {
+            (Some(decode_segment(reference)), path)
+        }
         _ => return Err(t().not_a_github_repository.problem()),
     };
-    let folder: Vec<_> = folder
-        .iter()
-        .map(|segment| decode_segment(segment))
-        .collect();
-    if folder.iter().any(|segment| segment.contains('/')) {
+    let path: Vec<_> = path.iter().map(|segment| decode_segment(segment)).collect();
+    if path.iter().any(|segment| segment.contains('/')) {
         return Err(t().not_a_github_repository.problem());
     }
     let mut api = Url::parse("https://api.github.com/repos/").expect("constant URL");
-    api.path_segments_mut()
-        .expect("API base URL")
+    let mut segments = api.path_segments_mut().expect("API base URL");
+    segments
         .pop_if_empty()
         .push(&owner)
         .push(repo)
         .push("contents")
-        .extend(folder)
-        .push("");
+        .extend(path);
+    if directory {
+        segments.push("");
+    }
+    drop(segments);
     if let Some(reference) = reference {
         api.query_pairs_mut().append_pair("ref", &reference);
     }
     Ok(api)
+}
+
+pub fn run_entry(address: &str) -> Result<Entry, Problem> {
+    let invalid = || t().run_usage.problem();
+    let mut url = Url::parse(address.trim()).map_err(|_| invalid())?;
+    if url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path().ends_with('/')
+    {
+        return Err(invalid());
+    }
+    match url.scheme() {
+        "file" if url.to_file_path().is_ok() && url.host_str().is_none() => {}
+        "https" if url.host_str() == Some("github.com") => url = github_page(&url, "blob")?,
+        "http" | "https" if url.host_str().is_some() && url.host_str() != Some("github.com") => {}
+        _ => return Err(invalid()),
+    }
+    let name = url
+        .path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .map(decode_segment)
+        .filter(|name| {
+            !name.is_empty() && !name.contains(['/', '\\']) && !name.chars().any(char::is_control)
+        })
+        .ok_or_else(invalid)?;
+    let entry = Entry {
+        name,
+        url,
+        directory: false,
+    };
+    if crate::script::is_script(&entry) {
+        Ok(entry)
+    } else {
+        Err(invalid())
+    }
 }
 
 fn github_api_path(url: &Url) -> Option<(&str, &str, &str)> {
@@ -240,12 +284,17 @@ fn github_resolved_url(url: &Url, bytes: &[u8]) -> Result<Url, Problem> {
     let mut resolved = github_root(url).ok_or_else(unreadable)?;
     resolved.set_query(None);
     resolved.query_pairs_mut().append_pair("ref", branch);
-    resolved
-        .path_segments_mut()
-        .map_err(|_| unreadable())?
-        .pop_if_empty()
-        .extend(&segments[branch.split('/').count()..])
-        .push("");
+    let rest = &segments[branch.split('/').count()..];
+    let directory = url.path().ends_with('/');
+    if !directory && rest.is_empty() {
+        return Err(t().run_usage.problem());
+    }
+    let mut path = resolved.path_segments_mut().map_err(|_| unreadable())?;
+    path.pop_if_empty().extend(rest);
+    if directory {
+        path.push("");
+    }
+    drop(path);
     Ok(resolved)
 }
 
@@ -890,6 +939,33 @@ mod tests {
             github_resolved_url(&provisional, br#"[{"ref":"refs/heads/feature/network"}]"#)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_script_url_keeps_the_file_and_resolves_its_github_branch() {
+        let entry =
+            run_entry("https://github.com/equipe/outils/blob/feature/net/dir/test%20here.sh")
+                .unwrap();
+        assert_eq!(entry.name, "test here.sh");
+        let refs = br#"[{"ref":"refs/heads/feature/net"}]"#;
+        let resolved = github_resolved_url(&entry.url, refs).unwrap();
+        assert_eq!(
+            resolved.as_str(),
+            "https://api.github.com/repos/equipe/outils/contents/dir/test%20here.sh?ref=feature%2Fnet"
+        );
+        assert_eq!(
+            run_entry("http://localhost/test.ps1").unwrap().name,
+            "test.ps1"
+        );
+        for invalid in [
+            "https://github.com/equipe/outils/tree/main/test.sh",
+            "https://example.test/test.sh/?key=value",
+            "https://person@example.test/test.sh",
+            "https://example.test/test.sh/",
+            "https://example.test/test.txt",
+        ] {
+            assert!(run_entry(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

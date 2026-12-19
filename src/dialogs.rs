@@ -151,7 +151,13 @@ fn draw_page(
     };
     let row = |y: u16| Rect::new(screen.x, y, screen.width, 1);
     let ruled = screen.height >= RULED_PAGE_HEIGHT;
-    let footer_height = button_rows(screen.width, footer.buttons).clamp(1, screen.height.max(1));
+    let question_fits = footer.question.is_some_and(|question| {
+        width(question) + 1 + buttons_width(footer.buttons) < screen.width.into()
+    });
+    let question_row = u16::from(footer.question.is_some() && !question_fits && ruled);
+    let button_height = button_rows(screen.width, footer.buttons)
+        .clamp(1, screen.height.saturating_sub(question_row).max(1));
+    let footer_height = button_height + question_row;
     let last = screen.bottom().saturating_sub(footer_height);
 
     let title = truncate(&page.title, margin(screen).width.into());
@@ -215,12 +221,16 @@ fn draw_page(
         painter.line(margin(footer_row), vec![piece(notice.text.clone(), style)]);
         return body;
     }
-    let mut room = footer_row;
+    let mut room = Rect {
+        height: button_height,
+        ..row(last + question_row)
+    };
     if let Some(question) = footer.question {
-        let wanted = width(question) + 1 + buttons_width(footer.buttons);
-        if wanted < screen.width.into() {
-            let asked = vec![piece(format!(" {question} "), theme.strong())];
-            room = painter.line(footer_row, asked);
+        let asked = vec![piece(format!(" {question} "), theme.strong())];
+        if question_fits {
+            room = painter.line(room, asked);
+        } else if question_row > 0 {
+            painter.line(row(last), asked);
         }
     }
     painter.buttons(room, footer.buttons, footer.focused);
@@ -274,9 +284,17 @@ fn draw_sheet(painter: &mut Painter, app: &App, sheet: &mut Sheet, mut footer: F
             let Problem { cause, advice } = (t.shell_missing)(missing);
             page.warnings.push(format!("{cause} {advice}"));
         }
+        if sheet.elevate {
+            page.warnings.insert(0, t.sudo_warning.to_owned());
+            if !sheet.options.environment.is_empty() {
+                page.warnings.push(t.sudo_environment.problem().cause);
+            }
+        }
         if app.runnable(sheet).is_some() {
             let wide = painter.frame.area().width >= 72;
-            footer.question = Some(if wide {
+            footer.question = Some(if sheet.elevate {
+                t.sudo_question
+            } else if wide {
                 t.run_question
             } else {
                 t.run_question_short

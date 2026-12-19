@@ -86,6 +86,18 @@ Dans la confirmation du script, appuyez sur `a` ou cliquez sur **Options**. Ajou
 
 Pour une série, ouvrez un script avec Entrée dans la liste de confirmation, réglez ses options puis revenez à la liste. Chaque script reçoit ses propres options. Ces données restent en mémoire le temps de la confirmation en cours.
 
+### Demander les droits administrateur sous Unix
+
+Lorsque `sudo` et un interpréteur système fiables sont disponibles, appuyez sur `u` ou cliquez sur le bouton **sudo** dans la confirmation d’un script seul. L’écran indique les droits root demandés. Relisez le code et confirmez avec `x`. `sudo` demande l’authentification dans la console si nécessaire. Après authentification, le processus privilégié vérifie les octets confirmés dans une copie privée, y compris pour un script local. Les arguments sont disponibles avec `sudo`. Les variables saisies dans **Options** sont disponibles pour les lancements avec les droits de votre compte. Chaque nouvelle confirmation débute avec les droits de votre compte.
+
+### Ouvrir directement un script en ligne de commande
+
+```sh
+myeasytoolkit run https://scripts.exemple.fr/outils/sauvegarde.sh
+```
+
+Utilisez une URL HTTP(S) de fichier `.sh` ou `.ps1`, une URL absolue `file://` ou un lien GitHub `blob/<branche>/<fichier>`. L’API GitHub utilise `MET_GITHUB_TOKEN` si cette variable est renseignée. `run` exige un terminal interactif et ouvre le même code et la même confirmation que l’explorateur. L’annulation par `Entrée` ou `Échap` retourne le code 130. Fermer une erreur de lecture retourne 1. Après exécution, fermez la console pour récupérer le code de sortie du script.
+
 ### Décrire un script
 
 Placez un fichier texte UTF-8 `sauvegarde.txt` à côté de `sauvegarde.sh` ou de `sauvegarde.ps1`. Sa première ligne non vide sert de résumé dans la liste ; le texte complet s’affiche au-dessus du code. Sa taille est limitée à 32 Kio. Il est affiché, jamais exécuté, et peut être trompeur : seul le code fait foi.

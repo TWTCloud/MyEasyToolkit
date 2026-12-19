@@ -17,7 +17,10 @@ Use **Options** on the confirmation screen to pass arguments and environment var
 ```sh
 myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
+myeasytoolkit run https://scripts.example.com/tools/backup.sh
 ```
+
+`run` opens a script for review and confirmation in an interactive terminal. On Unix, the single-script confirmation can also request `sudo`.
 
 Use the arrow keys to navigate, `/` to search, Space to select several scripts, and `q` to quit; `?` shows the help. Mouse support depends on the terminal. The built-in console shows script output and accepts input.
 

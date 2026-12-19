@@ -6,6 +6,7 @@ mod code;
 mod console;
 mod description;
 mod dialogs;
+mod elevation;
 mod input;
 mod journal;
 mod keys;
@@ -24,7 +25,8 @@ mod update;
 mod view;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let argument = std::env::args().nth(1);
+    let mut arguments = std::env::args().skip(1);
+    let argument = arguments.next();
     match argument.as_deref() {
         Some("--version" | "-V") => {
             println!("myeasytoolkit {}", env!("CARGO_PKG_VERSION"));
@@ -38,8 +40,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some("update") => {
-            let arguments: Vec<_> = std::env::args().skip(2).collect();
+            let arguments: Vec<_> = arguments.collect();
             std::process::exit(update::run(&arguments));
+        }
+        Some("run") => {
+            let address = arguments.next().filter(|_| arguments.next().is_none());
+            std::process::exit(session::launch_run(address.as_deref())?);
         }
         _ => {}
     }
