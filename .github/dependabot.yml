@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # La version 0.9 demande une réponse VT de position du curseur sous Windows.
+      # https://github.com/wezterm/wezterm/issues/6783
+      - dependency-name: portable-pty
+        versions: ['>= 0.9.0, < 0.10.0']
     groups:
       # Une PR par version majeure, une seule pour le reste : chaque PR lance toute la matrice de CI.
       cargo-mineures:
