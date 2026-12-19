@@ -30,6 +30,8 @@ Press `f` for favorites and recent sources. Starting without an address reopens 
 
 Press `J` in the browser to view the saved execution history, with the script's source, duration and exit code.
 
+Press `m` to make more room for the list. [Display settings and themes](docs/usage.en.md#display)
+
 ## Update
 
 | Installation | Command |

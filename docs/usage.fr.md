@@ -152,7 +152,11 @@ Les identifiants Basic sont demandés lors d’une réponse 401. Ils restent en 
 
 ## Affichage
 
-L’interface utilise les 16 couleurs nommées du terminal : elle suit son thème, clair ou sombre. Elle reste utilisable en 80 × 24, et les commandes essentielles restent accessibles dans des fenêtres plus petites.
+L’interface utilise les 16 couleurs ANSI sur le fond du terminal. Par défaut, les accents sont cyan, la sélection magenta et les correspondances de recherche jaunes. La palette `blue` utilise le bleu clair pour les accents et le cyan clair pour la sélection. La palette `amber` utilise le jaune pour les accents, le magenta clair pour la sélection et le cyan clair pour les correspondances.
+
+Appuyez sur `m` ou cliquez sur **Compact** quand le bouton tient dans la barre d’actions. La liste occupe alors toute la largeur et récupère la ligne du séparateur horizontal. Les commandes essentielles tiennent en 80 × 24 et dans des terminaux plus petits. Appuyez sur `Entrée` sur un script pour lire son code dans la confirmation en plein écran.
+
+Pour les symboles Nerd Font, sélectionnez une Nerd Font Mono dans votre terminal, puis définissez `MYEASYTOOLKIT_GLYPHS=nerd`. Les icônes de dossiers, de fichiers et d’interpréteurs occupent une cellule. `i` fait défiler les jeux de symboles. [Télécharger une Nerd Font](https://www.nerdfonts.com/font-downloads)
 
 L’outil parle français ou anglais. Il suit la langue du terminal, sinon celle du système ; toute autre langue donne l’anglais. Pour en changer une seule fois : `LC_ALL=en_US.UTF-8 myeasytoolkit`.
 
@@ -160,6 +164,9 @@ L’outil parle français ou anglais. Il suit la langue du terminal, sinon celle
 | --- | --- |
 | `LC_ALL`, `LC_MESSAGES` ou `LANG` | Langue, dans cet ordre de priorité : `fr_FR.UTF-8` donne le français |
 | `NO_COLOR=1` | Aucune couleur ; le gras, le souligné et l’inversion suffisent à se repérer |
-| `MYEASYTOOLKIT_ASCII=1` ou `TERM=dumb` | Symboles et cadres ASCII, sans couleur |
+| `MYEASYTOOLKIT_ASCII=1` ou `TERM=dumb` | Forcer les symboles et cadres ASCII sans couleur |
+| `MYEASYTOOLKIT_THEME` | Palette ANSI. Choisissez `default`, `blue` ou `amber` |
+| `MYEASYTOOLKIT_GLYPHS=nerd` | Activer les symboles Nerd Font et les sélectionner au démarrage. L’ASCII forcé a priorité |
+| `MYEASYTOOLKIT_COMPACT=1` | Démarrer en affichage compact |
 | `MYEASYTOOLKIT_NO_UPDATE_CHECK=1` | Ne pas chercher de [nouvelle version](mise-a-jour.md#être-prévenu-dune-nouvelle-version) |
-| `i` | Changer de symboles : simples, emoji ou ASCII |
+| `i` | Faire défiler les symboles simples, emoji et ASCII, ainsi que Nerd Font si activé |

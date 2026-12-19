@@ -152,7 +152,11 @@ Basic credentials are asked for after a 401 response. They stay in memory during
 
 ## Display
 
-The interface uses the 16 named colors of the terminal, so it follows its theme, light or dark. It stays usable at 80 × 24, and the essential commands remain reachable in smaller windows.
+The interface uses the terminal's 16 ANSI colors on its existing background. The default palette uses cyan accents, magenta selections, and yellow search highlights. The `blue` palette uses bright blue accents and bright cyan selections. The `amber` palette uses yellow accents, bright magenta selections, and bright cyan search highlights.
+
+Press `m` or click **Compact** when it fits in the action bar. The compact view gives the list the entire width and reclaims the horizontal divider's row. Essential actions fit in smaller terminals, including at 80 × 24. Press `Enter` on a script to read its code in the full-screen confirmation.
+
+For Nerd Font glyphs, select a Nerd Font Mono in your terminal, then set `MYEASYTOOLKIT_GLYPHS=nerd`. The app uses single-cell icons for folders, files and shells. Press `i` to cycle through the glyph sets. [Nerd Font downloads](https://www.nerdfonts.com/font-downloads)
 
 The tool speaks French or English. It follows the language of the terminal, or else that of the system; any other language gives English. To change it once: `LC_ALL=fr_FR.UTF-8 myeasytoolkit`.
 
@@ -160,6 +164,9 @@ The tool speaks French or English. It follows the language of the terminal, or e
 | --- | --- |
 | `LC_ALL`, `LC_MESSAGES` or `LANG` | Language, in this order of priority: `fr_FR.UTF-8` gives French |
 | `NO_COLOR=1` | No color; bold, underline and reverse video are enough to find your way |
-| `MYEASYTOOLKIT_ASCII=1` or `TERM=dumb` | ASCII symbols and frames, without color |
+| `MYEASYTOOLKIT_ASCII=1` or `TERM=dumb` | Force ASCII symbols and frames without color |
+| `MYEASYTOOLKIT_THEME` | ANSI palette. Choose `default`, `blue` or `amber` |
+| `MYEASYTOOLKIT_GLYPHS=nerd` | Include Nerd Font glyphs and select them at launch. Forced ASCII takes priority |
+| `MYEASYTOOLKIT_COMPACT=1` | Start in compact view |
 | `MYEASYTOOLKIT_NO_UPDATE_CHECK=1` | Do not look for a [new version](mise-a-jour.en.md#be-told-about-a-new-version) |
-| `i` | Change symbols: simple, emoji or ASCII |
+| `i` | Cycle through simple, emoji and ASCII symbols, plus Nerd Font when enabled |

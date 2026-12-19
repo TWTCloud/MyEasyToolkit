@@ -31,6 +31,7 @@ pub enum Command {
     Source(Source),
     SavedSources,
     Glyphs,
+    Compact,
     Help,
     Quit,
 }
@@ -63,6 +64,7 @@ pub const BINDINGS: &[(Command, &[KeyCode])] = &[
     (Command::Source(Source::Github), &[char('3')]),
     (Command::SavedSources, &[char('f')]),
     (Command::Glyphs, &[char('i')]),
+    (Command::Compact, &[char('m')]),
     (Command::Help, &[char('?')]),
     (Command::Quit, &[char('q')]),
 ];
@@ -115,6 +117,7 @@ pub enum Topic {
     Back,
     Zones,
     Glyphs,
+    Compact,
     Help,
     Quit,
     QuitNow,
@@ -219,6 +222,7 @@ pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
             (Topic::Back, Keys::Of(&[Command::Back])),
             (Topic::Zones, Keys::Other(&[KeyCode::Tab, KeyCode::BackTab])),
             (Topic::Glyphs, Keys::Of(&[Command::Glyphs])),
+            (Topic::Compact, Keys::Of(&[Command::Compact])),
             (Topic::Help, Keys::Of(&[Command::Help])),
             (Topic::Quit, Keys::Of(&[Command::Quit])),
             (Topic::QuitNow, Keys::Control('C')),
@@ -306,6 +310,7 @@ pub fn actions(app: &App) -> Vec<Command> {
         actions.push(Command::Address);
     }
     actions.push(Command::Journal);
+    actions.push(Command::Compact);
     actions
 }
 
@@ -511,6 +516,7 @@ impl App {
             Command::Source(source) => self.choose_source(source),
             Command::SavedSources => self.push(Dialog::SavedSources { cursor: 0 }),
             Command::Glyphs => self.theme.next_glyphs(),
+            Command::Compact => self.theme.compact = !self.theme.compact,
             Command::Help => self.push(Dialog::Help(Default::default())),
             Command::Quit => self.ask_to_quit(),
         }

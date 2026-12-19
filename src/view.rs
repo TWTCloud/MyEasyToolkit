@@ -41,7 +41,7 @@ struct Areas {
 }
 
 impl Areas {
-    fn new(area: Rect) -> Self {
+    fn new(area: Rect, compact: bool) -> Self {
         let mut top = area.y;
         let mut bottom = area.bottom();
         let row = |y| Rect::new(area.x, y, area.width, 1);
@@ -59,15 +59,18 @@ impl Areas {
             (4, &mut areas.header),
             (5, &mut areas.path),
             (6, &mut areas.search),
-            (12, &mut areas.rule),
         ] {
             if area.height >= minimum {
                 *place = row(top);
                 top += 1;
             }
         }
+        if !compact && area.height >= 12 {
+            areas.rule = row(top);
+            top += 1;
+        }
         areas.list = Rect::new(area.x, top, area.width, bottom.saturating_sub(top));
-        if area.width >= PREVIEW_MIN_WIDTH {
+        if !compact && area.width >= PREVIEW_MIN_WIDTH {
             let preview = area.width * 9 / 20;
             areas.list.width = area.width - preview - 1;
             areas.separator = Rect::new(areas.list.right(), top, 1, areas.list.height);
@@ -83,7 +86,7 @@ impl Areas {
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let areas = Areas::new(frame.area());
+    let areas = Areas::new(frame.area(), app.theme.compact);
     let mut painter = Painter::new(frame, app.theme);
     draw_header(&mut painter, app, areas.header);
     draw_path(&mut painter, app, areas.path);
@@ -747,7 +750,7 @@ fn draw_status(painter: &mut Painter, app: &App, areas: &Areas) {
 }
 
 /// Order on screen, whatever the order in which actions give up their place.
-const ACTION_ORDER: [Command; 13] = [
+const ACTION_ORDER: [Command; 14] = [
     Command::Back,
     Command::Open,
     Command::Toggle,
@@ -759,6 +762,7 @@ const ACTION_ORDER: [Command; 13] = [
     Command::Refresh,
     Command::Address,
     Command::Journal,
+    Command::Compact,
     Command::Help,
     Command::Quit,
 ];
@@ -816,7 +820,10 @@ fn draw_actions(painter: &mut Painter, app: &App, area: Rect) {
     for (index, command) in shown.iter().enumerate() {
         let focused = app.focus == Focus::Actions && app.focus_index == index;
         let (key, label) = text(*command);
-        let parts = painter.shortcut(&key, &label, focused);
+        let mut parts = painter.shortcut(&key, &label, focused);
+        if *command == Command::Compact && app.theme.compact && !focused {
+            parts[2].style = painter.theme.strong().add_modifier(Modifier::UNDERLINED);
+        }
         rest = shift(
             painter.group(rest, parts, Target::Command(*command)),
             gap as u16,

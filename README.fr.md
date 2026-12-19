@@ -30,6 +30,8 @@ Appuyez sur `f` pour ouvrir les favoris et les sources récentes. Au démarrage 
 
 Dans le navigateur, `J` ouvre le journal des exécutions avec la source du script, sa durée et son code de sortie.
 
+Appuyez sur `m` pour donner plus de place à la liste. [Thèmes et réglages d’affichage](docs/usage.fr.md#affichage)
+
 ## Mettre à jour
 
 | Installation | Commande |
