@@ -9,7 +9,7 @@ Quand `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` vaut `true`, « Build and test
 
 ## Promouvoir en stable
 
-1. Fusionner la hausse de version Cargo et attendre que la version `X.Y.Z` apparaisse dans `https://packages.myeasytoolkit.com/releases/test/X.Y.Z/`. Vérifier cette version en test.
+1. Fusionner la hausse de version Cargo et attendre `https://packages.myeasytoolkit.com/releases/test/X.Y.Z/manifest.json`. Essayer l’archive de sa plateforme depuis ce même instantané, même si le pointeur test a avancé. [Vérifier une archive](mise-a-jour.md#vérifier-une-archive-à-la-main)
 2. William lance **Promote distribution** sur `main` dans `TWTCloud/MyEasyToolkit.com` et saisit `X.Y.Z`. Le site vérifie les fichiers servis par test puis promeut le bundle déjà signé.
 3. Vérifier la version dans `releases/latest/manifest.json` et dans l’index APT `stable`.
 
