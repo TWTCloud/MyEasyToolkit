@@ -12,6 +12,8 @@ The public installation site is the supported way to install MyEasyToolkit. GitH
 2. Run `myeasytoolkit` and choose **Local**, **HTTP**, or **GitHub**.
 3. Open a script with Enter, review its code, then press `x` to run it.
 
+Use **Options** on the confirmation screen to pass arguments and environment variables to that script.
+
 ```sh
 myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE

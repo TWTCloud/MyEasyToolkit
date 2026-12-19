@@ -80,6 +80,12 @@ Par défaut, seuls les dossiers et les scripts dont l’interpréteur est prése
 
 Les scripts locaux s’exécutent depuis leur emplacement d’origine. Les scripts distants sont téléchargés un par un dans un dossier temporaire privé : un script qui dépend d’autres fichiers du dépôt doit les récupérer lui-même. Les autres types de fichiers peuvent être lus, pas exécutés.
 
+### Saisir les arguments et variables d’environnement
+
+Dans la confirmation du script, appuyez sur `a` ou cliquez sur **Options**. Ajoutez un argument à la fois avec `a` et une variable avec `v`. Les arguments conservent les espaces et les guillemets saisis. Saisissez le nom d’une variable puis sa valeur masquée, qui peut être vide. Sélectionnez une ligne et appuyez sur Suppr pour la retirer. Choisissez **Appliquer** (`s`) pour revenir au code, puis confirmez avec `x` lorsque vous êtes prêt.
+
+Pour une série, ouvrez un script avec Entrée dans la liste de confirmation, réglez ses options puis revenez à la liste. Chaque script reçoit ses propres options. Ces données restent en mémoire le temps de la confirmation en cours.
+
 ### Décrire un script
 
 Placez un fichier texte UTF-8 `sauvegarde.txt` à côté de `sauvegarde.sh` ou de `sauvegarde.ps1`. Sa première ligne non vide sert de résumé dans la liste ; le texte complet s’affiche au-dessus du code. Sa taille est limitée à 32 Kio. Il est affiché, jamais exécuté, et peut être trompeur : seul le code fait foi.

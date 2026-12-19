@@ -7,6 +7,7 @@ use crate::{
     location::{is_within, location_label, short_label, source_for, Source},
     mouse::Zones,
     repository::{github_root, github_url, normalize_url, Entry, FetchError, Repository, Tree},
+    run_options::{OptionsEditor, RunOptions},
     saved_sources::SavedSources,
     script::{is_script, shell, Interpreters, Shell},
     texts::{t, Problem},
@@ -117,6 +118,7 @@ pub struct Sheet {
     pub entry: Entry,
     pub contents: Contents,
     pub reader: Reader,
+    pub options: RunOptions,
     /// Opened from the series: it is read there, and run with the others.
     pub in_series: bool,
     /// Whether the description was already part of the page.
@@ -146,8 +148,10 @@ pub enum Dialog {
         form: Form,
     },
     Script(Sheet),
+    Options(OptionsEditor),
     Series {
         cursor: usize,
+        options: HashMap<Url, RunOptions>,
     },
     Report(Report),
     Output {
@@ -200,6 +204,7 @@ pub struct Series {
     pub entries: Vec<Entry>,
     pub steps: Vec<Step>,
     pub stop_on_error: bool,
+    options: HashMap<Url, RunOptions>,
 }
 
 pub enum SeriesEdit {
@@ -213,6 +218,7 @@ pub struct Run {
     pub entry: Entry,
     pub code: Arc<Code>,
     pub series: Option<(usize, usize)>,
+    pub options: RunOptions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1136,11 +1142,19 @@ impl App {
     }
 
     pub fn read(&mut self, entry: Entry, in_series: bool) {
+        let options = match self.overlays.last() {
+            Some(Overlay {
+                dialog: Dialog::Series { options, .. },
+                ..
+            }) if in_series => options.get(&entry.url).cloned().unwrap_or_default(),
+            _ => RunOptions::default(),
+        };
         self.describe(&entry);
         self.push(Dialog::Script(Sheet {
             entry: entry.clone(),
             contents: Contents::Loading,
             reader: Reader::default(),
+            options,
             in_series,
             described: false,
         }));
@@ -1209,17 +1223,69 @@ impl App {
         }
     }
 
-    /// The script on screen, if it can be run from there.
-    pub fn runnable(&self, sheet: &Sheet) -> Option<Arc<Code>> {
+    pub fn ready_script<'a>(&self, sheet: &'a Sheet) -> Option<&'a Arc<Code>> {
         match &sheet.contents {
             Contents::Ready(code)
-                if !sheet.in_series
-                    && !code.truncated()
-                    && self.interpreters.supports(&sheet.entry) =>
+                if !code.truncated() && self.interpreters.supports(&sheet.entry) =>
             {
-                Some(code.clone())
+                Some(code)
             }
             _ => None,
+        }
+    }
+
+    /// The script on screen, if it can be run from there.
+    pub fn runnable(&self, sheet: &Sheet) -> Option<Arc<Code>> {
+        if sheet.in_series {
+            return None;
+        }
+        self.ready_script(sheet).cloned()
+    }
+
+    pub fn configure_run(&mut self) {
+        let Some(Overlay {
+            dialog: Dialog::Script(sheet),
+            ..
+        }) = self.overlays.last()
+        else {
+            return;
+        };
+        if self.ready_script(sheet).is_none() {
+            return;
+        }
+        let editor = OptionsEditor::new(sheet.options.clone());
+        for overlay in &mut self.overlays {
+            overlay.asked = None;
+        }
+        self.push(Dialog::Options(editor));
+    }
+
+    pub fn apply_options(&mut self) {
+        let Some(Overlay {
+            dialog: Dialog::Options(editor),
+            ..
+        }) = self.overlays.last_mut()
+        else {
+            return;
+        };
+        let options = std::mem::take(&mut editor.options);
+        self.overlays.pop();
+        if let Some((
+            Overlay {
+                dialog: Dialog::Script(sheet),
+                ..
+            },
+            parents,
+        )) = self.overlays.split_last_mut()
+        {
+            if let Some(Overlay {
+                dialog: Dialog::Series { options: batch, .. },
+                ..
+            }) = parents.last_mut().filter(|_| sheet.in_series)
+            {
+                batch.insert(sheet.entry.url.clone(), options.clone());
+            }
+            sheet.options = options;
         }
     }
 
@@ -1237,6 +1303,7 @@ impl App {
             return;
         };
         let entry = sheet.entry.clone();
+        let options = sheet.options.clone();
         if !self.accept_answer() {
             return;
         }
@@ -1256,6 +1323,7 @@ impl App {
             entry,
             code,
             series: None,
+            options,
         });
     }
 
@@ -1274,7 +1342,7 @@ impl App {
 
     pub fn edit_series(&mut self, edit: SeriesEdit) {
         let Some(Overlay {
-            dialog: Dialog::Series { cursor },
+            dialog: Dialog::Series { cursor, options },
             button,
             asked,
         }) = self.overlays.last_mut()
@@ -1294,7 +1362,8 @@ impl App {
                 *cursor += 1;
             }
             SeriesEdit::Remove => {
-                self.selection.remove(*cursor);
+                let removed = self.selection.remove(*cursor);
+                options.remove(&removed.url);
                 *cursor = (*cursor).min(last.saturating_sub(1));
             }
             _ => return,
@@ -1324,7 +1393,10 @@ impl App {
     /// Checked scripts first; without any, the highlighted one.
     pub fn confirm_run(&mut self) {
         if !self.selection.is_empty() {
-            self.push(Dialog::Series { cursor: 0 });
+            self.push(Dialog::Series {
+                cursor: 0,
+                options: HashMap::new(),
+            });
         } else if let Some(entry) = self.highlighted().filter(|e| is_script(e)).cloned() {
             self.read(entry, false);
         } else {
@@ -1344,12 +1416,19 @@ impl App {
     }
 
     pub fn start_series(&mut self) {
-        self.overlays.pop();
+        let options = match self.overlays.pop() {
+            Some(Overlay {
+                dialog: Dialog::Series { options, .. },
+                ..
+            }) => options,
+            _ => HashMap::new(),
+        };
         if !self.selection.is_empty() {
             self.series = Some(Series {
                 entries: self.selection.clone(),
                 steps: Vec::new(),
                 stop_on_error: self.stop_on_error,
+                options,
             });
         }
     }
@@ -1382,11 +1461,13 @@ impl App {
             let result = StepResult::NotStarted(problem);
             return self.end_series_step(entry, result, Duration::ZERO, String::new());
         }
-        if let Some(series) = &self.series {
+        if let Some(series) = &mut self.series {
+            let options = series.options.remove(&entry.url).unwrap_or_default();
             self.run = Some(Run {
                 entry,
                 code,
                 series: Some((series.steps.len() + 1, series.entries.len())),
+                options,
             });
         }
     }
@@ -1530,6 +1611,7 @@ impl App {
             | Dialog::SavedSources { .. }
             | Dialog::Username { .. }
             | Dialog::Password { .. }
+            | Dialog::Options(_)
             | Dialog::Series { .. }
             | Dialog::Report(_) => None,
             _ => Some(0),

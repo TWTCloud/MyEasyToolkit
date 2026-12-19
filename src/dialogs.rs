@@ -7,6 +7,7 @@ use crate::{
     location::location_label,
     mouse::Target,
     paint::{button_rows, key_label, piece, pieces_width, Painter, Piece},
+    run_options::{FieldKind, OptionsEditor, RunOptions},
     script::shell,
     texts::{t, Problem},
     view::{draw_reader, loading_line},
@@ -45,7 +46,15 @@ pub fn draw(painter: &mut Painter, app: &mut App) {
     match &mut overlay.dialog {
         Dialog::SavedSources { cursor } => draw_saved_sources(painter, app, *cursor, footer),
         Dialog::Script(sheet) => draw_sheet(painter, app, sheet, footer),
-        Dialog::Series { cursor } => draw_series(painter, app, *cursor, footer),
+        Dialog::Options(editor) => draw_options(painter, app, editor, footer),
+        Dialog::Series { cursor, options } => {
+            let details = app
+                .selection
+                .get(*cursor)
+                .and_then(|entry| options.get(&entry.url))
+                .map_or_else(String::new, RunOptions::summary);
+            draw_series(painter, app, *cursor, details, footer);
+        }
         Dialog::Report(report) => draw_report(painter, app, report, footer),
         Dialog::Output { name, reader, .. } => {
             let page = Page {
@@ -243,6 +252,9 @@ fn draw_sheet(painter: &mut Painter, app: &App, sheet: &mut Sheet, mut footer: F
     };
     if let Contents::Ready(code) = &sheet.contents {
         page.details = (t.code_summary)(kind, code.size, code.lines.len());
+        if sheet.options.len() > 0 {
+            page.warnings.push(sheet.options.summary());
+        }
         if code.hidden_characters {
             page.warnings.push(t.hidden_characters.to_owned());
         }
@@ -323,12 +335,68 @@ fn draw_rows(
     }
 }
 
-fn draw_series(painter: &mut Painter, app: &App, cursor: usize, footer: Footer) {
+fn draw_options(painter: &mut Painter, app: &App, editor: &OptionsEditor, footer: Footer) {
+    let t = t();
+    let theme = painter.theme;
+    let mut page = Page {
+        title: t.run_options.to_owned(),
+        ..Page::default()
+    };
+    let active = footer.focused.is_none();
+    if let Some(field) = &editor.field {
+        let texts = match &field.kind {
+            FieldKind::Argument => FieldTexts {
+                label: t.argument_value,
+                hint: t.argument_hint,
+                secret: false,
+            },
+            FieldKind::Name => FieldTexts {
+                label: t.variable_name,
+                hint: "",
+                secret: false,
+            },
+            FieldKind::Value(name) => {
+                page.subtitle.clone_from(name);
+                FieldTexts {
+                    label: t.variable_value,
+                    hint: t.variable_hint,
+                    secret: true,
+                }
+            }
+        };
+        let body = draw_page(painter, app, page, footer, None);
+        draw_form(painter, app, body, &field.form, texts, active);
+        return;
+    }
+    let body = draw_page(painter, app, page, footer, None);
+    if editor.options.len() == 0 {
+        paragraph(painter, body, &[(t.no_options, theme.dim())]);
+    }
+    draw_rows(
+        painter,
+        body,
+        editor.cursor,
+        editor.options.len(),
+        active,
+        |index| {
+            let label = if let Some(argument) = editor.options.arguments.get(index) {
+                format!("{} {}  {argument:?}", t.add_argument, index + 1)
+            } else {
+                let (name, _) = &editor.options.environment[index - editor.options.arguments.len()];
+                format!("{name} = ••••")
+            };
+            vec![piece(truncate(&label, body.width.into()), Style::new())]
+        },
+    );
+}
+
+fn draw_series(painter: &mut Painter, app: &App, cursor: usize, details: String, footer: Footer) {
     let t = t();
     let theme = painter.theme;
     let count = app.selection.len();
     let page = Page {
         title: (t.series_question)(count),
+        details,
         counter: format!(
             "{} {}   {}/{count}",
             key_label(KeyCode::Enter),

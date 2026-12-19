@@ -80,6 +80,12 @@ By default, only folders and scripts whose interpreter is present are listed: Ba
 
 Local scripts run from their original location. Remote scripts are downloaded one by one into a private temporary folder: a script that needs other files of the repository must fetch them itself. Other file types can be read, not run.
 
+### Set arguments and environment variables
+
+On the script confirmation screen, press `a` or click **Options**. Add one argument at a time with `a` and a variable with `v`. Arguments keep spaces and quotes exactly as entered. Enter a variable name, then its masked value. A value may be empty. Select a row and press Delete to remove it. Select **Apply** (`s`) to return to the code, then confirm with `x` when ready.
+
+For a batch, open a script from the review with Enter, configure it, and return to the list. Each script receives only its own options for that confirmation. Options are kept in memory for the current confirmation.
+
 ### Describe a script
 
 Put a UTF-8 text file `backup.txt` beside `backup.sh` or `backup.ps1`. Its first non-empty line is the summary shown in the list; the full text appears above the code. It is limited to 32 KiB. It is displayed, never run, and can be misleading: only the code counts.

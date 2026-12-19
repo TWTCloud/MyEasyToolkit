@@ -1426,6 +1426,101 @@ fn redraws_the_whole_interface_after_each_execution() {
 }
 
 #[test]
+fn script_options_keep_literal_values_and_require_a_new_confirmation() {
+    let folder = folder(&[("a.sh", "printf 'hello\\n'")]);
+    let mut screen = Screen::open(folder.path(), 40, 12);
+    screen.loaded();
+    screen.press(&[Enter]);
+    screen.loaded();
+    screen.click(Target::Button(2));
+    assert!(matches!(screen.dialog(), Some(Dialog::Options(_))));
+    screen.press(&[Char('a')]);
+    let argument = "  two words \"$HOME\"  ";
+    screen.app.paste(argument);
+    screen.app.paste("rejected\ntext");
+    screen.press(&[Left, Enter]);
+    assert!(matches!(screen.dialog(), Some(Dialog::Options(editor))
+        if editor.field.as_ref().is_some_and(|field| field.form.problem.is_some())));
+    screen.press(&[End, Char(' '), Backspace]);
+    screen.press(&[Enter, Char('a'), Enter]);
+    screen.press(&[Char('v')]);
+    screen.app.paste("MET_GITHUB_TOKEN");
+    screen.press(&[Enter]);
+    assert!(screen.text().contains("invalide ou réservé"));
+    screen.press(&[Esc, Char('v')]);
+    screen.app.paste("SCRIPT_ENV");
+    screen.press(&[Enter]);
+    screen.app.paste(" value = test ");
+    assert!(!screen.text().contains("value = test"));
+    screen.press(&[Enter, Char('s')]);
+
+    assert!(screen.text().contains("2 arg. · 1 var."));
+    screen.app.key(KeyEvent::new(Char('x'), KeyModifiers::NONE));
+    assert!(screen.app.next_run().is_none());
+    screen.press(&[Char('x')]);
+    let run = screen.app.next_run().expect("script confirmé");
+    assert_eq!(run.options.arguments, [argument, ""]);
+    assert_eq!(
+        run.options.environment,
+        [("SCRIPT_ENV".into(), " value = test ".into())]
+    );
+}
+
+#[test]
+fn series_options_follow_reordering_and_are_discarded_on_removal() {
+    let folder = folder(&[("a.sh", "echo A"), ("b.sh", "echo B"), ("c.sh", "echo C")]);
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    screen.loaded();
+    screen.press(&[
+        Char(' '),
+        Down,
+        Char(' '),
+        Down,
+        Char(' '),
+        Char('x'),
+        Enter,
+    ]);
+    screen.loaded();
+    screen.press(&[Char('a'), Char('a')]);
+    screen.app.paste("only for A");
+    screen.press(&[Enter, Char('s'), Esc, Char('d'), Down, Enter]);
+    screen.loaded();
+    screen.press(&[Char('a'), Char('a')]);
+    screen.app.paste("discard on removal");
+    screen.press(&[Enter, Char('s'), Esc]);
+
+    let removed = screen.app.selection[2].url.clone();
+    assert!(
+        matches!(screen.dialog(), Some(Dialog::Series { options, .. }) if options.contains_key(&removed))
+    );
+    screen.click_button(Delete);
+    assert_eq!(screen.selected(), ["b.sh", "a.sh"]);
+    assert!(
+        matches!(screen.dialog(), Some(Dialog::Series { options, .. }) if !options.contains_key(&removed))
+    );
+
+    screen.app.key(KeyEvent::new(Char('x'), KeyModifiers::NONE));
+    assert!(screen.app.next_run().is_none());
+    screen.press(&[Up, Enter]);
+    screen.loaded();
+    assert!(matches!(screen.dialog(), Some(Dialog::Script(sheet)) if sheet.options.len() == 0));
+    screen.press(&[Esc, Char('x')]);
+
+    for (name, arguments) in [("b.sh", &[][..]), ("a.sh", &["only for A"][..])] {
+        let run = screen.app.next_run().unwrap_or_else(|| {
+            screen.loaded();
+            screen.app.next_run().expect("étape confirmée")
+        });
+        assert_eq!(run.entry.name, name);
+        assert_eq!(run.options.arguments, arguments);
+        screen.app.finish_run(run, Ok(outcome(0)));
+    }
+    screen.press(&[Esc, Char('x'), Down, Enter]);
+    screen.loaded();
+    assert!(matches!(screen.dialog(), Some(Dialog::Script(sheet)) if sheet.options.len() == 0));
+}
+
+#[test]
 fn series_is_confirmed_with_its_order_and_its_error_policy() {
     let folder = folder(&[("a.sh", "echo a"), ("b.sh", "echo b")]);
     let mut screen = Screen::open(folder.path(), 80, 24);
@@ -1471,7 +1566,7 @@ fn keyboard_edits_the_batch_before_a_new_confirmation() {
     assert_eq!(screen.selected(), ["b.sh", "c.sh", "a.sh"]);
     assert!(matches!(
         screen.dialog(),
-        Some(Dialog::Series { cursor: 2 })
+        Some(Dialog::Series { cursor: 2, .. })
     ));
     screen.press(&[Char('u')]);
     assert_eq!(screen.selected(), ["b.sh", "a.sh", "c.sh"]);
@@ -1479,7 +1574,7 @@ fn keyboard_edits_the_batch_before_a_new_confirmation() {
     assert_eq!(screen.selected(), ["b.sh", "c.sh"]);
     assert!(matches!(
         screen.dialog(),
-        Some(Dialog::Series { cursor: 1 })
+        Some(Dialog::Series { cursor: 1, .. })
     ));
 
     // The question for the previous list had settled. The edited one has not.
@@ -1519,7 +1614,7 @@ fn mouse_edits_and_empties_the_batch_in_a_narrow_terminal() {
     assert_eq!(screen.selected(), ["b.sh", "a.sh", "c.sh"]);
     assert!(matches!(
         screen.dialog(),
-        Some(Dialog::Series { cursor: 0 })
+        Some(Dialog::Series { cursor: 0, .. })
     ));
     screen.click_button(Char('d'));
     assert_eq!(screen.selected(), ["a.sh", "b.sh", "c.sh"]);
@@ -1534,7 +1629,7 @@ fn mouse_edits_and_empties_the_batch_in_a_narrow_terminal() {
     assert_eq!(screen.selected(), ["a.sh"]);
     assert!(matches!(
         screen.dialog(),
-        Some(Dialog::Series { cursor: 0 })
+        Some(Dialog::Series { cursor: 0, .. })
     ));
     screen.click_button(Delete);
     assert!(screen.selected().is_empty());

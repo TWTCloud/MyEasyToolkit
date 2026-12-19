@@ -13,6 +13,7 @@ mod mouse;
 mod paint;
 mod paths;
 mod repository;
+mod run_options;
 mod saved_sources;
 mod script;
 mod session;

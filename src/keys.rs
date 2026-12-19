@@ -1,8 +1,9 @@
 //! Keyboard: one table gives every shortcut to the dispatcher, the action bar and the help.
 use crate::{
-    app::{App, Contents, Dialog, Focus, Overlay, Report, SeriesEdit, Sheet},
+    app::{App, Contents, Dialog, Focus, Form, Overlay, Report, SeriesEdit, Sheet},
     input::Input,
     location::{source_for, Source, SOURCES},
+    run_options::{FieldKind, OptionField},
     script::shell,
     texts::t,
 };
@@ -100,6 +101,7 @@ pub enum Topic {
     RemoveFromSeries,
     Scroll,
     Execute,
+    RunOptions,
     StopOnError,
     Interrupt,
     History,
@@ -130,8 +132,11 @@ pub const SERIES_REMOVE: KeyCode = KeyCode::Delete;
 pub const RETRY: KeyCode = char('r');
 pub const RERUN: KeyCode = char('r');
 pub const SAVE: KeyCode = char('s');
+pub const OPTIONS: KeyCode = char('a');
 const ADD_FAVORITE: KeyCode = char('a');
 const REMOVE_FAVORITE: KeyCode = char('d');
+const ADD_ARGUMENT: KeyCode = char('a');
+const ADD_VARIABLE: KeyCode = char('v');
 
 pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
     (
@@ -184,6 +189,7 @@ pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
                 ]),
             ),
             (Topic::Execute, Keys::Execute),
+            (Topic::RunOptions, Keys::Other(&[OPTIONS])),
         ],
     ),
     (
@@ -323,10 +329,33 @@ pub fn buttons(app: &App, dialog: &Dialog) -> Vec<Button> {
         Dialog::Password { .. } => vec![cancel, Button::new(KeyCode::Enter, t.sign_in)],
         Dialog::Script(sheet) => match &sheet.contents {
             Contents::Failed(_) => vec![back, Button::new(RETRY, t.retry)],
-            _ if app.runnable(sheet).is_some() => vec![back, Button::new(EXECUTE, t.execute)],
+            _ if app.ready_script(sheet).is_some() => {
+                let mut buttons = vec![back];
+                if !sheet.in_series {
+                    buttons.push(Button::new(EXECUTE, t.execute));
+                }
+                buttons.push(Button::new(OPTIONS, t.run_options));
+                buttons
+            }
             _ => vec![back],
         },
-        Dialog::Series { cursor } => vec![
+        Dialog::Options(editor) => match editor.field.as_ref().map(|field| &field.kind) {
+            Some(FieldKind::Name) => vec![cancel, Button::new(KeyCode::Enter, t.next)],
+            Some(_) => vec![cancel, Button::new(KeyCode::Enter, t.add_option)],
+            None => {
+                let mut buttons = vec![
+                    cancel,
+                    Button::new(SAVE, t.apply_options),
+                    Button::new(ADD_ARGUMENT, t.add_argument),
+                    Button::new(ADD_VARIABLE, t.add_variable),
+                ];
+                if editor.options.len() > 0 {
+                    buttons.push(Button::new(KeyCode::Delete, t.remove_option));
+                }
+                buttons
+            }
+        },
+        Dialog::Series { cursor, .. } => vec![
             back,
             Button::new(EXECUTE, t.series_start),
             Button::new(STOP_ON_ERROR, (t.stop_on_error)(app.stop_on_error)),
@@ -552,13 +581,10 @@ impl App {
     pub fn field(&mut self) -> Option<&mut Input> {
         match self.overlays.last_mut() {
             Some(Overlay {
-                dialog:
-                    Dialog::Address { form, .. }
-                    | Dialog::Username { form, .. }
-                    | Dialog::Password { form, .. },
+                dialog,
                 button: None,
                 ..
-            }) => Some(&mut form.input),
+            }) => field_form(dialog).map(|form| &mut form.input),
             Some(_) => None,
             None if self.focus == Focus::Search => Some(&mut self.query),
             None => None,
@@ -567,6 +593,22 @@ impl App {
 
     pub fn paste(&mut self, text: &str) {
         if self.loading.is_some() {
+            return;
+        }
+        if let Some(Overlay {
+            dialog: Dialog::Options(editor),
+            button: None,
+            ..
+        }) = self.overlays.last_mut()
+        {
+            if let Some(field) = &mut editor.field {
+                if text.chars().any(char::is_control) {
+                    field.form.problem = Some(t().single_line_option.problem());
+                } else {
+                    field.form.input.insert(text);
+                    field.form.problem = None;
+                }
+            }
             return;
         }
         let Some(input) = self.field() else { return };
@@ -586,14 +628,11 @@ impl App {
 
     /// An error disappears as soon as the text it was about changes.
     fn forget_problem(&mut self) {
-        if let Some(Overlay {
-            dialog:
-                Dialog::Address { form, .. }
-                | Dialog::Username { form, .. }
-                | Dialog::Password { form, .. },
-            ..
-        }) = self.overlays.last_mut()
-        {
+        let form = self
+            .overlays
+            .last_mut()
+            .and_then(|overlay| field_form(&mut overlay.dialog));
+        if let Some(form) = form {
             form.problem = None;
         }
     }
@@ -605,13 +644,13 @@ impl App {
         let count = buttons(self, &overlay.dialog).len();
         let in_field = self.field().is_some();
         let overlay = self.overlays.last_mut().expect("a dialog is open");
-        let has_field = matches!(
-            overlay.dialog,
-            Dialog::Address { .. } | Dialog::Username { .. } | Dialog::Password { .. }
-        );
+        let has_field = field_form(&mut overlay.dialog).is_some();
         let has_list = matches!(
             overlay.dialog,
-            Dialog::SavedSources { .. } | Dialog::Series { .. } | Dialog::Report(_)
+            Dialog::SavedSources { .. }
+                | Dialog::Series { .. }
+                | Dialog::Report(_)
+                | Dialog::Options(_)
         );
         match key.code {
             KeyCode::Tab => {
@@ -648,10 +687,13 @@ impl App {
                 self.press(index);
             }
             code if in_field && !matches!(code, KeyCode::Esc | KeyCode::Enter) => {
-                if let Some(input) = self.field() {
-                    input.key(key);
+                if let Some(form) = field_form(&mut overlay.dialog) {
+                    let before = form.input.text.len();
+                    form.input.key(key);
+                    if form.input.text.len() != before {
+                        form.problem = None;
+                    }
                 }
-                self.forget_problem();
             }
             code => self.answer(code),
         }
@@ -721,14 +763,15 @@ impl App {
                 }
             }
             (Dialog::Script(_), char) if is_yes(char) => self.run_sheet(),
+            (Dialog::Script(_), OPTIONS) => self.configure_run(),
             (Dialog::Script(sheet), RETRY) if matches!(sheet.contents, Contents::Failed(_)) => {
                 self.retry_reading()
             }
             (
-                Dialog::Series { cursor } | Dialog::Report(Report { cursor, .. }),
+                Dialog::Series { cursor, .. } | Dialog::Report(Report { cursor, .. }),
                 KeyCode::Up | KeyCode::PageUp,
             ) => *cursor = cursor.saturating_sub(if code == KeyCode::Up { 1 } else { 10 }),
-            (Dialog::Series { cursor }, KeyCode::Down | KeyCode::PageDown) => {
+            (Dialog::Series { cursor, .. }, KeyCode::Down | KeyCode::PageDown) => {
                 let step = if code == KeyCode::Down { 1 } else { 10 };
                 *cursor = (*cursor + step).min(self.selection.len().saturating_sub(1));
             }
@@ -736,7 +779,7 @@ impl App {
                 let step = if code == KeyCode::Down { 1 } else { 10 };
                 report.cursor = (report.cursor + step).min(report.steps.len().saturating_sub(1));
             }
-            (Dialog::Series { cursor }, KeyCode::Enter) => {
+            (Dialog::Series { cursor, .. }, KeyCode::Enter) => {
                 let entry = self.selection.get(*cursor).cloned();
                 if let Some(entry) = entry {
                     self.read(entry, true);
@@ -752,6 +795,35 @@ impl App {
                 }
             }
             (Dialog::Report(_), KeyCode::Enter) => self.show_output(),
+            (Dialog::Options(editor), KeyCode::Esc) if editor.field.is_some() => {
+                editor.field = None;
+                overlay.button = None;
+            }
+            (Dialog::Options(editor), KeyCode::Enter) if editor.field.is_some() => {
+                editor.submit();
+                overlay.button = None;
+            }
+            (Dialog::Options(editor), SAVE) if editor.field.is_none() => self.apply_options(),
+            (Dialog::Options(editor), ADD_ARGUMENT | ADD_VARIABLE) if editor.field.is_none() => {
+                editor.edit(if code == ADD_ARGUMENT {
+                    FieldKind::Argument
+                } else {
+                    FieldKind::Name
+                });
+                overlay.button = None;
+            }
+            (Dialog::Options(editor), KeyCode::Delete) if editor.field.is_none() => {
+                editor.remove();
+                overlay.button = None;
+            }
+            (Dialog::Options(editor), KeyCode::Up | KeyCode::Down) if editor.field.is_none() => {
+                let step = if code == KeyCode::Up { -1 } else { 1 };
+                editor.cursor = editor
+                    .cursor
+                    .saturating_add_signed(step)
+                    .min(editor.options.len().saturating_sub(1));
+                overlay.button = None;
+            }
             (Dialog::Output { name, text, .. }, SAVE) => {
                 let (tone, message) = crate::console::save(name, text);
                 self.say(tone, message);
@@ -767,6 +839,7 @@ impl App {
             | (
                 Dialog::Script(_)
                 | Dialog::SavedSources { .. }
+                | Dialog::Options(_)
                 | Dialog::Series { .. }
                 | Dialog::Report(_)
                 | Dialog::Output { .. }
@@ -794,6 +867,30 @@ impl App {
             }
             _ => Vec::new(),
         }
+    }
+}
+
+fn field_form(dialog: &mut Dialog) -> Option<&mut Form> {
+    match dialog {
+        Dialog::Address { form, .. }
+        | Dialog::Username { form, .. }
+        | Dialog::Password { form, .. } => Some(form),
+        Dialog::Options(editor) => editor.field.as_mut().map(|field| &mut field.form),
+        _ => None,
+    }
+}
+
+pub fn secret_field(dialog: &Dialog) -> bool {
+    match dialog {
+        Dialog::Password { .. } => true,
+        Dialog::Options(editor) => matches!(
+            editor.field,
+            Some(OptionField {
+                kind: FieldKind::Value(_),
+                ..
+            })
+        ),
+        _ => false,
     }
 }
 
