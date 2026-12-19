@@ -202,6 +202,12 @@ pub struct Series {
     pub stop_on_error: bool,
 }
 
+pub enum SeriesEdit {
+    MoveUp,
+    MoveDown,
+    Remove,
+}
+
 /// A confirmed script, ready for the console.
 pub struct Run {
     pub entry: Entry,
@@ -1264,6 +1270,41 @@ impl App {
             None => self.selection.push(entry),
         }
         self.cleared.clear();
+    }
+
+    pub fn edit_series(&mut self, edit: SeriesEdit) {
+        let Some(Overlay {
+            dialog: Dialog::Series { cursor },
+            button,
+            asked,
+        }) = self.overlays.last_mut()
+        else {
+            return;
+        };
+        let Some(last) = self.selection.len().checked_sub(1) else {
+            return;
+        };
+        match edit {
+            SeriesEdit::MoveUp if *cursor > 0 => {
+                self.selection.swap(*cursor, *cursor - 1);
+                *cursor -= 1;
+            }
+            SeriesEdit::MoveDown if *cursor < last => {
+                self.selection.swap(*cursor, *cursor + 1);
+                *cursor += 1;
+            }
+            SeriesEdit::Remove => {
+                self.selection.remove(*cursor);
+                *cursor = (*cursor).min(last.saturating_sub(1));
+            }
+            _ => return,
+        }
+        self.cleared.clear();
+        *button = None;
+        *asked = None;
+        if self.selection.is_empty() {
+            self.overlays.pop();
+        }
     }
 
     /// Clearing can be undone with the same key until the selection changes.

@@ -1,6 +1,6 @@
 //! Keyboard: one table gives every shortcut to the dispatcher, the action bar and the help.
 use crate::{
-    app::{App, Contents, Dialog, Focus, Overlay, Report, Sheet},
+    app::{App, Contents, Dialog, Focus, Overlay, Report, SeriesEdit, Sheet},
     input::Input,
     location::{source_for, Source, SOURCES},
     script::shell,
@@ -96,6 +96,8 @@ pub enum Topic {
     Toggle,
     Run,
     Clear,
+    ReorderSeries,
+    RemoveFromSeries,
     Scroll,
     Execute,
     StopOnError,
@@ -122,6 +124,9 @@ pub enum Keys {
 
 pub const EXECUTE: KeyCode = char('x');
 pub const STOP_ON_ERROR: KeyCode = char('e');
+pub const SERIES_UP: KeyCode = char('u');
+pub const SERIES_DOWN: KeyCode = char('d');
+pub const SERIES_REMOVE: KeyCode = KeyCode::Delete;
 pub const RETRY: KeyCode = char('r');
 pub const RERUN: KeyCode = char('r');
 pub const SAVE: KeyCode = char('s');
@@ -161,6 +166,8 @@ pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
             (Topic::Toggle, Keys::Of(&[Command::Toggle])),
             (Topic::Run, Keys::Of(&[Command::Run])),
             (Topic::Clear, Keys::Of(&[Command::Clear])),
+            (Topic::ReorderSeries, Keys::Other(&[SERIES_UP, SERIES_DOWN])),
+            (Topic::RemoveFromSeries, Keys::Other(&[SERIES_REMOVE])),
             (Topic::StopOnError, Keys::Other(&[STOP_ON_ERROR])),
         ],
     ),
@@ -245,7 +252,7 @@ pub fn command_line_help() -> String {
 pub struct Button {
     pub key: KeyCode,
     pub label: &'static str,
-    /// Dimmed until it answers.
+    /// False while this action is waiting or unavailable.
     pub ready: bool,
 }
 
@@ -319,10 +326,19 @@ pub fn buttons(app: &App, dialog: &Dialog) -> Vec<Button> {
             _ if app.runnable(sheet).is_some() => vec![back, Button::new(EXECUTE, t.execute)],
             _ => vec![back],
         },
-        Dialog::Series { .. } => vec![
+        Dialog::Series { cursor } => vec![
             back,
             Button::new(EXECUTE, t.series_start),
             Button::new(STOP_ON_ERROR, (t.stop_on_error)(app.stop_on_error)),
+            Button {
+                ready: *cursor > 0,
+                ..Button::new(SERIES_UP, t.series_up)
+            },
+            Button {
+                ready: *cursor < app.selection.len().saturating_sub(1),
+                ..Button::new(SERIES_DOWN, t.series_down)
+            },
+            Button::new(SERIES_REMOVE, t.series_remove),
         ],
         Dialog::Report(_) => vec![
             Button::new(KeyCode::Esc, t.close),
@@ -727,6 +743,9 @@ impl App {
                 }
             }
             (Dialog::Series { .. }, STOP_ON_ERROR) => self.stop_on_error = !self.stop_on_error,
+            (Dialog::Series { .. }, SERIES_UP) => self.edit_series(SeriesEdit::MoveUp),
+            (Dialog::Series { .. }, SERIES_DOWN) => self.edit_series(SeriesEdit::MoveDown),
+            (Dialog::Series { .. }, SERIES_REMOVE) => self.edit_series(SeriesEdit::Remove),
             (Dialog::Series { .. }, char) if is_yes(char) => {
                 if self.accept_answer() {
                     self.start_series();

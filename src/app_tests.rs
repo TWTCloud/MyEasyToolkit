@@ -2,7 +2,7 @@
 use crate::{
     app::{Action, App, Dialog, Focus, Form, Overlay, StepResult, Tone},
     console::Outcome,
-    keys::{actions, Command, SAVE},
+    keys::{actions, buttons, Command, SAVE},
     location::{location_label, Source, SOURCES},
     mouse::Target,
     repository::{github_url, Entry, Tree},
@@ -121,6 +121,15 @@ impl Screen {
         let x = area.right() - 1;
         self.mouse(MouseEventKind::Down(MouseButton::Left), x, area.y);
         self.mouse(MouseEventKind::Up(MouseButton::Left), x, area.y);
+    }
+
+    fn click_button(&mut self, key: KeyCode) {
+        let dialog = self.dialog().expect("un dialogue doit être ouvert");
+        let index = buttons(&self.app, dialog)
+            .iter()
+            .position(|button| button.key == key)
+            .unwrap_or_else(|| panic!("aucun bouton pour {key:?}"));
+        self.click(Target::Button(index));
     }
 
     fn wait(&mut self, ready: impl Fn(&App) -> bool) {
@@ -1449,6 +1458,103 @@ fn series_is_confirmed_with_its_order_and_its_error_policy() {
     screen.press(&[Esc, Char('x')]);
     screen.click(Target::Button(1));
     assert!(screen.app.series.as_ref().unwrap().stop_on_error);
+}
+
+#[test]
+fn keyboard_edits_the_batch_before_a_new_confirmation() {
+    let folder = folder(&[("a.sh", "echo a"), ("b.sh", "echo b"), ("c.sh", "echo c")]);
+    let mut screen = Screen::open(folder.path(), 80, 24);
+    screen.press(&[Char(' '), Down, Char(' '), Down, Char(' '), Char('x')]);
+    screen.press(&[Char('u')]);
+    assert_eq!(screen.selected(), ["a.sh", "b.sh", "c.sh"]);
+    screen.press(&[Char('d'), Char('d'), Char('d')]);
+    assert_eq!(screen.selected(), ["b.sh", "c.sh", "a.sh"]);
+    assert!(matches!(
+        screen.dialog(),
+        Some(Dialog::Series { cursor: 2 })
+    ));
+    screen.press(&[Char('u')]);
+    assert_eq!(screen.selected(), ["b.sh", "a.sh", "c.sh"]);
+    screen.press(&[Delete]);
+    assert_eq!(screen.selected(), ["b.sh", "c.sh"]);
+    assert!(matches!(
+        screen.dialog(),
+        Some(Dialog::Series { cursor: 1 })
+    ));
+
+    // The question for the previous list had settled. The edited one has not.
+    screen.app.key(KeyEvent::new(Char('x'), KeyModifiers::NONE));
+    assert!(screen.app.series.is_none());
+    assert!(screen.app.next_run().is_none());
+    screen.press(&[Enter]);
+    assert!(matches!(
+        screen.dialog(),
+        Some(Dialog::Script(sheet)) if sheet.in_series && sheet.entry.name == "c.sh"
+    ));
+
+    screen.press(&[Esc, Char('x')]);
+    let mut ran = Vec::new();
+    assert_eq!(
+        screen.run(|name, _| {
+            ran.push(name.to_owned());
+            Ok(0)
+        }),
+        2
+    );
+    assert_eq!(ran, ["b.sh", "c.sh"]);
+}
+
+#[test]
+fn mouse_edits_and_empties_the_batch_in_a_narrow_terminal() {
+    let folder = folder(&[("a.sh", "echo a"), ("b.sh", "echo b"), ("c.sh", "echo c")]);
+    let mut screen = Screen::open(folder.path(), 32, 10);
+    screen.press(&[Char(' '), Down, Char(' '), Down, Char(' '), Char('x')]);
+    let text = screen.text();
+    for label in ["u Monter", "d Descendre", "Suppr Retirer"] {
+        assert!(text.contains(label), "{label} absent :\n{text}");
+    }
+
+    screen.click(Target::DialogRow(1));
+    screen.click_button(Char('u'));
+    assert_eq!(screen.selected(), ["b.sh", "a.sh", "c.sh"]);
+    assert!(matches!(
+        screen.dialog(),
+        Some(Dialog::Series { cursor: 0 })
+    ));
+    screen.click_button(Char('d'));
+    assert_eq!(screen.selected(), ["a.sh", "b.sh", "c.sh"]);
+    let run = screen.zone(&Target::Button(1));
+    screen.click_button(Delete);
+    assert_eq!(screen.selected(), ["a.sh", "c.sh"]);
+    screen.mouse(MouseEventKind::Down(MouseButton::Left), run.x, run.y);
+    assert!(screen.app.series.is_none());
+    assert!(screen.app.next_run().is_none());
+
+    screen.click_button(Delete);
+    assert_eq!(screen.selected(), ["a.sh"]);
+    assert!(matches!(
+        screen.dialog(),
+        Some(Dialog::Series { cursor: 0 })
+    ));
+    screen.click_button(Delete);
+    assert!(screen.selected().is_empty());
+    assert!(screen.dialog().is_none());
+    assert!(screen.app.next_run().is_none());
+}
+
+#[test]
+fn a_short_terminal_keeps_the_batch_row_and_its_edit_buttons() {
+    let folder = folder(&[("a.sh", "echo a"), ("b.sh", "echo b")]);
+    let mut screen = Screen::open(folder.path(), 24, 6);
+    screen.press(&[Char(' '), Down, Char(' '), Char('x')]);
+    screen.zone(&Target::DialogRow(0));
+    screen.click_button(Char('d'));
+    assert_eq!(screen.selected(), ["b.sh", "a.sh"]);
+    screen.zone(&Target::DialogRow(1));
+    screen.click_button(Delete);
+    assert_eq!(screen.selected(), ["b.sh"]);
+    screen.zone(&Target::DialogRow(0));
+    assert!(screen.app.next_run().is_none());
 }
 
 #[cfg(unix)]

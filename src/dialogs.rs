@@ -3,7 +3,7 @@ use crate::{
     app::{App, Contents, Dialog, Form, Overlay, Report, Sheet, StepResult, Tone},
     cells::{compact_location, truncate, width, wrap},
     code::{Line, Reader},
-    keys::{buttons, Button, EXECUTE, HELP},
+    keys::{buttons, Button, EXECUTE, HELP, SERIES_DOWN, SERIES_REMOVE, SERIES_UP},
     location::location_label,
     mouse::Target,
     paint::{button_rows, key_label, piece, pieces_width, Painter, Piece},
@@ -21,6 +21,7 @@ use ratatui::{
 use std::time::Instant;
 
 const BOX_WIDTH: u16 = 68;
+const RULED_PAGE_HEIGHT: u16 = 10;
 
 pub fn draw(painter: &mut Painter, app: &mut App) {
     app.update_sheet();
@@ -29,6 +30,9 @@ pub fn draw(painter: &mut Painter, app: &mut App) {
         return;
     };
     let mut buttons = buttons(app, &overlay.dialog);
+    if matches!(overlay.dialog, Dialog::Series { .. }) {
+        fit_series_buttons(painter.frame.area(), &mut buttons);
+    }
     if let Some(button) = buttons.iter_mut().find(|button| button.key == EXECUTE) {
         overlay.asked.get_or_insert_with(Instant::now);
         button.ready = overlay.answerable();
@@ -59,6 +63,25 @@ pub fn draw(painter: &mut Painter, app: &mut App) {
         | Dialog::Quit => draw_box(painter, app, &overlay, footer),
     }
     app.overlays.push(overlay);
+}
+
+/// Keep space for a script row when full edit labels would fill the page.
+fn fit_series_buttons(screen: Rect, buttons: &mut [Button]) {
+    let reserved = if screen.height >= RULED_PAGE_HEIGHT {
+        4 // Title, two rules and a script row.
+    } else {
+        2 // Title and a script row.
+    };
+    if button_rows(screen.width, buttons) > screen.height.saturating_sub(reserved) {
+        for button in buttons {
+            button.label = match button.key {
+                SERIES_UP => "^",
+                SERIES_DOWN => "v",
+                SERIES_REMOVE => "-",
+                _ => button.label,
+            };
+        }
+    }
 }
 
 /// Wrapped lines of text; returns the number of rows used.
@@ -110,7 +133,7 @@ fn draw_page(
         ..area
     };
     let row = |y: u16| Rect::new(screen.x, y, screen.width, 1);
-    let ruled = screen.height >= 10;
+    let ruled = screen.height >= RULED_PAGE_HEIGHT;
     let footer_height = button_rows(screen.width, footer.buttons).clamp(1, screen.height.max(1));
     let last = screen.bottom().saturating_sub(footer_height);
 

@@ -91,9 +91,11 @@ Placez un fichier texte UTF-8 `sauvegarde.txt` à côté de `sauvegarde.sh` ou d
 | `Espace` | Cocher ou décocher ; le numéro donne l’ordre d’exécution |
 | `x` | Vérifier la série, puis la lancer |
 | `c` | Tout décocher ; la même touche rétablit la sélection |
+| `u` / `d` | Dans la vérification, monter ou descendre le script surligné |
+| `Suppr` | Dans la vérification, retirer le script surligné |
 | `e` | Dans la vérification : arrêter ou non à la première erreur |
 
-La sélection est conservée d’un dossier et d’une source à l’autre. La vérification liste les scripts dans l’ordre ; `Entrée` y affiche leur code.
+La sélection est conservée d’un dossier et d’une source à l’autre. Dans la vérification, surlignez un script avec les flèches ou en cliquant sur sa ligne. Appuyez sur `Entrée` pour lire son code. Les boutons Monter, Descendre et Retirer sont cliquables. Les modifications s’appliquent immédiatement et la vérification se ferme si vous retirez le dernier script. Confirmez avec `x` une fois le nouvel ordre affiché.
 
 L’arrêt à la première erreur est actif par défaut : un code de sortie non nul, un échec de démarrage ou de téléchargement interrompt la série. L’annulation d’une demande d’authentification l’interrompt toujours. Le bilan indique pour chaque script son résultat et sa durée ; `Entrée` affiche la sortie, `s` l’enregistre.
 
