@@ -28,6 +28,8 @@ test "${subkeys[0]}" != "${subkeys[2]}"
 name=myeasytoolkit
 ring=myeasytoolkit-archive-keyring
 key="/usr/share/keyrings/$ring.gpg"
+test_ring=myeasytoolkit-test-keyring
+test_key="/usr/share/keyrings/$test_ring.gpg"
 source="/etc/apt/sources.list.d/$name.list"
 host=packages.myeasytoolkit.com
 archive="/var/cache/apt/archives/${name}_1.2.3_$(dpkg --print-architecture).deb"
@@ -69,6 +71,34 @@ grep -Fx "$source_archive" "$work/dist/releases/latest/SOURCE.txt"
 for script in "$work/dist/install.sh" "$work/dist/releases/"*.sh; do
   bash -n "$script"
 done
+
+# Give the test suite a newer package and a different signing subkey.
+test_inputs="$work/test-inputs"
+mkdir "$test_inputs"
+sed 's/1\.2\.3/1.2.4-test.9/g' "$payload/usr/bin/$name" > "$work/test-binary"
+chmod 755 "$work/test-binary"
+cp -a "$payload" "$work/test-payload"
+cp "$work/test-binary" "$work/test-payload/usr/bin/$name"
+(cd "$work/test-payload" && md5sum usr/bin/myeasytoolkit usr/share/doc/myeasytoolkit/* > DEBIAN/md5sums)
+for arch in amd64 arm64; do
+  sed -e 's/^Version:.*/Version: 1.2.4~test.9/' -e "s/^Architecture:.*/Architecture: $arch/" \
+    "$payload/DEBIAN/control" > "$work/test-payload/DEBIAN/control"
+  dpkg-deb --build --root-owner-group "$work/test-payload" "$test_inputs/${name}_1.2.4~test.9_$arch.deb"
+done
+MET_APT_SUITE=testing MET_APT_SIGNING_SUBKEY="${subkeys[1]}" \
+  bash packaging/build-apt-repository.sh "$test_inputs" "$work/test-apt" "$primary"
+mv "$work/test-apt/dists/testing" "$work/dist/apt/dists/test"
+test_suite="$work/dist/apt/dists/test"
+sed -i -E 's/^(Suite|Codename): testing$/\1: test/' "$test_suite/Release"
+gpg --batch --yes --local-user "${subkeys[1]}!" --output "$test_suite/InRelease" --clearsign "$test_suite/Release"
+gpg --batch --yes --local-user "${subkeys[1]}!" --output "$test_suite/Release.gpg" --armor --detach-sign "$test_suite/Release"
+cp -r "$work/test-apt/pool/." "$work/dist/apt/pool/"
+cp "$work/test-apt/$ring.gpg" "$work/dist/apt/$test_ring.gpg"
+test_key_hash="$(sha256sum "$work/dist/apt/$test_ring.gpg" | cut -d ' ' -f1)"
+for script in "$work/dist/install.sh" "$work/dist/releases/"*.sh; do
+  sed -i "s/__APT_TEST_KEY_SHA256__/$test_key_hash/" "$script"
+done
+
 install -d "$work/tls"
 openssl req -new -newkey rsa:2048 -nodes -x509 -days 1 -subj "/CN=$host" \
   -addext "subjectAltName=DNS:$host" -keyout "$work/tls/key" -out "/usr/local/share/ca-certificates/met-fixture.crt" 2>/dev/null
@@ -160,6 +190,27 @@ gpg --batch --yes --local-user "${subkeys[2]}!" --output "$release" --clearsign 
 expect_failure bash "$install_script"
 cmp "$key" "$work/public.gpg"
 cp "$work/InRelease" "$release"
+
+# Switching suites selects a separate key, and returning to stable only
+# changes the source when the installed test package is newer.
+expect_failure bash "$install_script" --channel testing
+cp "$work/dist/apt/$test_ring.gpg" "$work/test-public.gpg"
+cp "$work/public.gpg" "$work/dist/apt/$test_ring.gpg"
+expect_failure bash "$install_script" --channel test
+grep -F ' stable main' "$source"
+test ! -e "$test_key"
+cp "$work/test-public.gpg" "$work/dist/apt/$test_ring.gpg"
+bash "$install_script" --channel test
+grep -F "signed-by=$test_key]" "$source" | grep -F ' test main'
+cmp "$test_key" "$work/test-public.gpg"
+cmp "$key" "$work/public.gpg"
+test "$(myeasytoolkit --version)" = 'myeasytoolkit 1.2.4-test.9'
+bash "$repair_script"
+bash "$install_script" --channel stable
+grep -F "signed-by=$key]" "$source" | grep -F ' stable main'
+test "$(myeasytoolkit --version)" = 'myeasytoolkit 1.2.4-test.9'
+apt-get -y --allow-downgrades install "$name=1.2.3"
+test "$(myeasytoolkit --version)" = 'myeasytoolkit 1.2.3'
 
 # APT refuses signatures from keys absent from the source's keyring.
 gpg --batch --yes --local-user "${subkeys[1]}!" --output "$release" --clearsign "${release%/*}/Release"
@@ -297,10 +348,11 @@ expect_failure uninstall YES PURGE
 test -s /var/lib/myeasytoolkit-apt-removal.json
 expect_failure bash "$install_script"
 rm "/var/lib/dpkg/info/$name.postrm"
-LANG=fr_FR.UTF-8 uninstall OUI PURGER | grep -F 'Reprise d’une purge MyEasyToolkit interrompue.'
+LANG=fr_FR.UTF-8 uninstall OUI PURGER | grep -F 'purge MyEasyToolkit interrompue.'
 test ! -e /var/lib/myeasytoolkit-apt-removal.json
 test ! -e "$source"
 test ! -e "$key"
+test ! -e "$test_key"
 test ! -e /usr/bin/myeasytoolkit
 test -s /var/lib/myeasytoolkit/user-data
 

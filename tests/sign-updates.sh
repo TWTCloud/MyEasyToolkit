@@ -7,8 +7,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 server=''
 trap '[[ -z "$server" ]] || kill "$server"; rm -rf "$work"' EXIT
-release="$work/release"
-mkdir "$release"
+site="$work/site"
+release="$site/releases/latest"
+mkdir -p "$release" "$work/home"
 for name in darwin-amd64.tar.gz darwin-arm64.tar.gz linux-amd64.tar.gz linux-arm64.tar.gz windows-amd64.exe windows-arm64.exe; do
   printf 'fixture %s' "$name" > "$release/myeasytoolkit-$name"
 done
@@ -36,15 +37,15 @@ minisign -Vqm myeasytoolkit-darwin-arm64.tar.gz -P "$public"
 printf 'x' >> myeasytoolkit-darwin-arm64.tar.gz
 refuse 'archive altérée' minisign -Vqm myeasytoolkit-darwin-arm64.tar.gz -P "$public"
 
-python3 -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1 &
+python3 -m http.server 8765 --bind 127.0.0.1 --directory "$site" > /dev/null 2>&1 &
 server=$!
 cd "$root"
 cargo build --locked
-curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8765/manifest.json
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:8765/releases/latest/manifest.json
 export MET_UPDATE_BASE_URL=http://127.0.0.1:8765/ MET_UPDATE_KEYS="$public"
 binary="${CARGO_TARGET_DIR:-target}/debug/myeasytoolkit"
 code=0
-"$binary" update --check || code=$?
+HOME="$work/home" APPDATA="$work/home" XDG_CONFIG_HOME="$work/home" "$binary" update --check || code=$?
 [[ "$code" == 100 ]] || { echo "Publication signée non reconnue par l'outil (code $code)." >&2; exit 1; }
 
 UPDATE_SIGNING_PASSWORD=faux refuse 'mauvais mot de passe' sign

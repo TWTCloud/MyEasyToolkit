@@ -527,7 +527,7 @@ pub static ENGLISH: Texts = Texts {
     shift: "Shift",
     usage: "\
 Usage: myeasytoolkit [ADDRESS]
-       myeasytoolkit update [--check]
+       myeasytoolkit update [--check | --channel stable|test | --allow-downgrade X.Y.Z]
        myeasytoolkit run <url>
 
 Find a Bash or PowerShell script, read its code, then run it.
@@ -559,19 +559,30 @@ Guide: https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/usage.en.md",
     yes: KeyCode::Char('y'),
 
     update_usage: "\
-Usage: myeasytoolkit update [--check]
+Usage: myeasytoolkit update [--check | --channel stable|test | --allow-downgrade X.Y.Z]
 
-  (no option)  install the latest published version, after checking its signature
-  --check      tell whether a newer version exists, without installing anything
+  (no option)             install a newer signed release from the selected channel
+  --check                 report a newer release without installing it
+  --channel stable|test   save the channel without installing a release (default: stable)
+  --allow-downgrade X.Y.Z allow installing this exact release from the stable channel
 
 Exit codes:
-  0    up to date, or update installed
+  0    success, including when no newer release is available
   1    failure; the installed version is kept
   2    unknown option
   3    installation managed by APT: nothing was changed
   100  --check: a newer version is available",
     update_guide: "See https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.en.md",
     unknown_option: |option| format!("Unknown option: {option}"),
+    update_config_missing: "The user configuration directory could not be found.",
+    invalid_saved_channel: |file| {
+        format!("Invalid update channel in {file}. Choose stable or test with myeasytoolkit update --channel.")
+    },
+    update_channel_io: |file, error| format!("Cannot access the update channel in {file} ({error})."),
+    downgrade_requires_stable: "Choose the stable channel before allowing a downgrade.",
+    downgrade_version_changed: |expected, published| {
+        format!("You authorized {expected}. The stable channel offers {published}.")
+    },
     new_version: |version| format!("Version {version} available: myeasytoolkit update"),
     update_available: |published, installed, command| {
         format!("MyEasyToolkit {published} is available (installed version: {installed}).\nTo install it: {command}")

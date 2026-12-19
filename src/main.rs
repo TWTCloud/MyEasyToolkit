@@ -24,12 +24,17 @@ mod theme;
 mod update;
 mod view;
 
+const VERSION: &str = match option_env!("MET_DISTRIBUTION_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
     let argument = arguments.next();
     match argument.as_deref() {
         Some("--version" | "-V") => {
-            println!("myeasytoolkit {}", env!("CARGO_PKG_VERSION"));
+            println!("myeasytoolkit {VERSION}");
             return Ok(());
         }
         Some("--help" | "-h") => {

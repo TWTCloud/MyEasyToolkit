@@ -3,7 +3,12 @@
 
 #[cfg(unix)]
 use crate::paths::is_ours;
-use crate::{paths::absolute_path, repository::GITHUB_TOKEN_ENV, texts::t};
+use crate::{
+    paths::{absolute_path, config_directory, create_private_directory},
+    repository::GITHUB_TOKEN_ENV,
+    texts::t,
+    VERSION,
+};
 use minisign_verify::{PublicKey, Signature};
 use reqwest::blocking::Client;
 use semver::Version;
@@ -20,7 +25,8 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-const BASE_URL: &str = "https://packages.myeasytoolkit.com/releases/latest/";
+const BASE_URL: &str = "https://packages.myeasytoolkit.com/";
+const CHANNEL_FILE: &str = "update-channel";
 const TRUSTED_KEYS: &str = include_str!("../packaging/update-signing-keys.pub");
 const APT_COMMAND: &str = "sudo apt update && sudo apt install --only-upgrade myeasytoolkit";
 const DPKG_FILE_LIST: &str = "/var/lib/dpkg/info/myeasytoolkit.list";
@@ -36,63 +42,134 @@ const PACKAGE_MANAGED: i32 = 3;
 /// Même convention que `dnf check-update` et `rustup check`.
 const UPDATE_AVAILABLE: i32 = 100;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    Stable,
+    Test,
+}
+
+impl Channel {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "stable" => Some(Self::Stable),
+            "test" => Some(Self::Test),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Test => "test",
+        }
+    }
+
+    fn release_path(self) -> &'static str {
+        match self {
+            Self::Stable => "releases/latest/",
+            Self::Test => "releases/test/",
+        }
+    }
+
+    fn cache_file(self) -> &'static str {
+        match self {
+            Self::Stable => "published-version",
+            Self::Test => "published-test-version",
+        }
+    }
+
+    fn accepts(self, version: &Version) -> bool {
+        self == Self::Test || (version.pre.is_empty() && version.build.is_empty())
+    }
+}
+
+fn saved_channel() -> Result<Channel, String> {
+    let Some(directory) = config_directory() else {
+        return Ok(Channel::Stable);
+    };
+    let file = directory.join(CHANNEL_FILE);
+    let read = || -> io::Result<String> {
+        if !fs::symlink_metadata(&file)?.is_file() {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        let mut value = String::new();
+        fs::File::open(&file)?.take(16).read_to_string(&mut value)?;
+        Ok(value)
+    };
+    match read() {
+        Ok(value) => Channel::parse(value.strip_suffix('\n').unwrap_or(&value))
+            .ok_or_else(|| (t().invalid_saved_channel)(&display(&file))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Channel::Stable),
+        Err(error) => Err((t().update_channel_io)(&display(&file), &error.to_string())),
+    }
+}
+
+fn save_channel(channel: Channel) -> Result<i32, String> {
+    let directory = config_directory().ok_or(t().update_config_missing)?;
+    let file = directory.join(CHANNEL_FILE);
+    let write = || -> io::Result<()> {
+        create_private_directory(&directory)?;
+        let mut staged = NamedTempFile::new_in(&directory)?;
+        writeln!(staged, "{}", channel.name())?;
+        staged.as_file().sync_all()?;
+        staged.persist(&file)?;
+        Ok(())
+    };
+    write().map_err(|error| (t().update_channel_io)(&display(&file), &error.to_string()))?;
+    Ok(DONE)
+}
+
 /// La publication signée, décrite pour la plateforme de ce binaire.
-pub struct Release {
-    pub version: Version,
+struct Release {
+    version: Version,
     file: String,
     size: u64,
     sha256: String,
 }
 
 impl Release {
-    pub fn is_newer(&self) -> bool {
+    fn is_newer(&self) -> bool {
         self.version > installed_version()
     }
 }
 
 pub fn run(arguments: &[String]) -> i32 {
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
-    let result = match arguments.as_slice() {
-        [] => update(),
-        ["--check"] => check(),
+    let operation = match arguments.as_slice() {
+        [] => Some(Operation::Install(None)),
+        ["--check"] => Some(Operation::Check),
+        ["--channel", channel] => Channel::parse(channel).map(Operation::Select),
+        ["--allow-downgrade", version] => Version::parse(version)
+            .ok()
+            .filter(|version| Channel::Stable.accepts(version))
+            .map(|version| Operation::Install(Some(version))),
         ["--help" | "-h"] => {
             println!("{}", t().update_usage);
-            Ok(DONE)
+            return DONE;
         }
-        _ => {
-            eprintln!(
-                "{}\n\n{}",
-                (t().unknown_option)(&arguments.join(" ")),
-                t().update_usage
-            );
-            Ok(USAGE_ERROR)
-        }
+        _ => None,
     };
-    result.unwrap_or_else(|message| {
+    let Some(operation) = operation else {
+        eprintln!(
+            "{}\n\n{}",
+            (t().unknown_option)(&arguments.join(" ")),
+            t().update_usage
+        );
+        return USAGE_ERROR;
+    };
+    perform(operation).unwrap_or_else(|message| {
         eprintln!("{message}");
         FAILED
     })
 }
 
-fn check() -> Result<i32, String> {
-    let release = published_release()?;
-    if !release.is_newer() {
-        report_nothing_to_install(&release);
-        return Ok(DONE);
-    }
-    let command = if is_package_managed(&current_executable()?) {
-        APT_COMMAND
-    } else {
-        "myeasytoolkit update"
-    };
-    println!(
-        "{}",
-        (t().update_available)(&release.version, &installed_version(), command)
-    );
-    Ok(UPDATE_AVAILABLE)
+enum Operation {
+    Select(Channel),
+    Check,
+    Install(Option<Version>),
 }
 
-fn update() -> Result<i32, String> {
+fn perform(operation: Operation) -> Result<i32, String> {
     let executable = current_executable()?;
     if is_package_managed(&executable) {
         println!(
@@ -101,26 +178,58 @@ fn update() -> Result<i32, String> {
         );
         return Ok(PACKAGE_MANAGED);
     }
-    let release = published_release()?;
+    match operation {
+        Operation::Select(channel) => save_channel(channel),
+        Operation::Check => check(saved_channel()?),
+        Operation::Install(downgrade) => update(&executable, saved_channel()?, downgrade.as_ref()),
+    }
+}
+
+fn check(channel: Channel) -> Result<i32, String> {
+    let release = published_release(channel)?;
     if !release.is_newer() {
         report_nothing_to_install(&release);
         return Ok(DONE);
     }
+    println!(
+        "{}",
+        (t().update_available)(
+            &release.version,
+            &installed_version(),
+            "myeasytoolkit update"
+        )
+    );
+    Ok(UPDATE_AVAILABLE)
+}
+
+fn update(executable: &Path, channel: Channel, downgrade: Option<&Version>) -> Result<i32, String> {
+    if downgrade.is_some() && channel != Channel::Stable {
+        return Err(t().downgrade_requires_stable.into());
+    }
+    let release = published_release(channel)?;
+    if let Some(expected) = downgrade.filter(|expected| **expected != release.version) {
+        return Err((t().downgrade_version_changed)(expected, &release.version));
+    }
+    let allow_older = downgrade.is_some() && release.version < installed_version();
+    if !release.is_newer() && !allow_older {
+        report_nothing_to_install(&release);
+        return Ok(DONE);
+    }
     // Préparé avant le téléchargement : un dossier protégé se signale tout de suite.
-    let staging = create_staging_file(&executable)?;
+    let staging = create_staging_file(executable)?;
     println!("{}", (t().downloading)(&release.version));
-    let artifact = download(&release.file, release.size, ARTIFACT_TIMEOUT)?;
+    let artifact = download(channel, &release.file, release.size, ARTIFACT_TIMEOUT)?;
     verify_artifact(&release, &artifact)?;
     let staged = stage(
         staging,
         &extract_binary(&release.file, artifact)?,
-        &executable,
+        executable,
     )?;
     check_starts(&staged, &release.version)?;
-    let previous = replace(&executable, staged)?;
+    let previous = replace(executable, staged)?;
     println!(
         "{}",
-        (t().update_installed)(&release.version, &display(&executable), &display(&previous))
+        (t().update_installed)(&release.version, &display(executable), &display(&previous))
     );
     Ok(DONE)
 }
@@ -143,11 +252,20 @@ pub fn announcements() -> mpsc::Receiver<Version> {
     let verifiable = trusted_keys(&setting("MET_UPDATE_KEYS", TRUSTED_KEYS)).is_ok();
     if verifiable && !unwanted {
         thread::spawn(move || {
-            let record = cache_directory()?.join("published-version");
+            if is_package_managed(&current_executable().ok()?) {
+                return None;
+            }
+            let channel = saved_channel().ok()?;
+            let record = cache_directory()?.join(channel.cache_file());
             let version = newer_version(&record, || {
-                published_release().ok().map(|release| release.version)
+                published_release(channel)
+                    .ok()
+                    .map(|release| release.version)
             })?;
-            sender.send(version).ok()
+            if channel.accepts(&version) {
+                sender.send(version).ok()?;
+            }
+            Some(())
         });
     }
     receiver
@@ -200,17 +318,22 @@ fn cache_directory() -> Option<PathBuf> {
 
 /// Télécharge et authentifie la description de la dernière publication.
 /// L'appel est bloquant : l'interface doit le lancer dans un thread.
-pub fn published_release() -> Result<Release, String> {
+fn published_release(channel: Channel) -> Result<Release, String> {
     let keys = trusted_keys(&setting("MET_UPDATE_KEYS", TRUSTED_KEYS))?;
-    let manifest = download("manifest.json", METADATA_LIMIT, METADATA_TIMEOUT)?;
-    let signature = download("manifest.json.minisig", METADATA_LIMIT, METADATA_TIMEOUT)?;
+    let manifest = download(channel, "manifest.json", METADATA_LIMIT, METADATA_TIMEOUT)?;
+    let signature = download(
+        channel,
+        "manifest.json.minisig",
+        METADATA_LIMIT,
+        METADATA_TIMEOUT,
+    )?;
     verify_signature(&keys, &manifest, &signature)?;
-    parse_manifest(&manifest, &artifact_name()?)
+    parse_manifest(&manifest, &artifact_name()?, channel)
 }
 
 fn installed_version() -> Version {
-    Version::parse(&setting("MET_UPDATE_INSTALLED", env!("CARGO_PKG_VERSION")))
-        .expect("Cargo impose une version SemVer")
+    Version::parse(&setting("MET_UPDATE_INSTALLED", VERSION))
+        .expect("the build provides a SemVer version")
 }
 
 /// Les tests visent un serveur local avec une clé jetable. Un binaire publié
@@ -261,11 +384,12 @@ fn verify_signature(keys: &[PublicKey], content: &[u8], signature: &[u8]) -> Res
     Err(format!("{}\n{}", t().bad_signature, t().update_guide))
 }
 
-fn parse_manifest(manifest: &[u8], file: &str) -> Result<Release, String> {
+fn parse_manifest(manifest: &[u8], file: &str, channel: Channel) -> Result<Release, String> {
     let manifest: serde_json::Value = serde_json::from_slice(manifest).unwrap_or_default();
     let version = manifest["version"]
         .as_str()
         .and_then(|version| Version::parse(version).ok())
+        .filter(|version| channel.accepts(version))
         .filter(|_| manifest["schema"] == 1 && manifest["product"] == "myeasytoolkit")
         .ok_or(t().manifest_unreadable)?;
     let artifact = &manifest["artifacts"][file];
@@ -288,8 +412,17 @@ fn verify_artifact(release: &Release, content: &[u8]) -> Result<(), String> {
     }
 }
 
-fn download(file: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>, String> {
-    let base_url = setting("MET_UPDATE_BASE_URL", BASE_URL);
+fn download(
+    channel: Channel,
+    file: &str,
+    limit: u64,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let base_url = format!(
+        "{}{}",
+        setting("MET_UPDATE_BASE_URL", BASE_URL),
+        channel.release_path()
+    );
     let unreachable = |e: reqwest::Error| {
         let mut cause: &dyn std::error::Error = &e;
         while let Some(source) = cause.source() {
@@ -301,7 +434,7 @@ fn download(file: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>, String
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)
         .https_only(base_url.starts_with("https://"))
-        .user_agent(concat!("MyEasyToolkit/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("MyEasyToolkit/{VERSION}"))
         .build()
         .and_then(|client| client.get(format!("{base_url}{file}")).send())
         .map_err(unreachable)?;

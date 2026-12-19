@@ -146,7 +146,7 @@ fn draw_header(painter: &mut Painter, app: &App, area: Rect) {
             vec![piece("*", style).on(Target::SavedSources)],
         );
     }
-    let version = piece(concat!("v", env!("CARGO_PKG_VERSION"), " "), theme.dim());
+    let version = piece(format!("v{} ", crate::VERSION), theme.dim());
     painter.split_line(rest, Vec::new(), vec![version]);
 }
 

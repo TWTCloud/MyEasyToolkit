@@ -24,6 +24,7 @@ use tempfile::TempDir;
 const INSTALLED: &str = "0.0.1";
 // Sous Windows, l'artefact est le binaire testé : il annonce cette version.
 const PUBLISHED: &str = env!("CARGO_PKG_VERSION");
+const PREVIEW: &str = "0.1.9-test.123";
 const EXE: &str = if cfg!(windows) {
     "myeasytoolkit.exe"
 } else {
@@ -87,8 +88,10 @@ fn new_key() -> KeyPair {
 /// Une installation directe et le serveur qui publie pour elle.
 struct Scene {
     directory: TempDir,
+    home: TempDir,
     key: KeyPair,
     files: HashMap<String, Vec<u8>>,
+    test_files: HashMap<String, Vec<u8>>,
     installed: &'static str,
     locale: &'static str,
     requests: Arc<AtomicUsize>,
@@ -107,8 +110,10 @@ impl Scene {
         }
         let mut scene = Self {
             directory,
+            home: tempfile::tempdir().unwrap(),
             key: new_key(),
             files: HashMap::new(),
+            test_files: HashMap::new(),
             installed: INSTALLED,
             locale: "fr_FR.UTF-8",
             requests: Arc::default(),
@@ -120,13 +125,27 @@ impl Scene {
     }
 
     fn publish(&mut self, manifest: Vec<u8>) {
-        let signature =
-            minisign::sign(None, &self.key.sk, manifest.as_slice(), None, None).unwrap();
-        self.files.insert(
+        Self::publish_to(&self.key, &mut self.files, manifest);
+    }
+
+    fn publish_test(&mut self, version: &str) {
+        let (_, archive) = artifact(version);
+        let file = artifact_name();
+        Self::publish_to(
+            &self.key,
+            &mut self.test_files,
+            manifest(version, &file, &archive),
+        );
+        self.test_files.insert(file, archive);
+    }
+
+    fn publish_to(key: &KeyPair, files: &mut HashMap<String, Vec<u8>>, manifest: Vec<u8>) {
+        let signature = minisign::sign(None, &key.sk, manifest.as_slice(), None, None).unwrap();
+        files.insert(
             "manifest.json.minisig".into(),
             signature.into_string().into(),
         );
-        self.files.insert("manifest.json".into(), manifest);
+        files.insert("manifest.json".into(), manifest);
     }
 
     fn exe(&self) -> PathBuf {
@@ -137,6 +156,7 @@ impl Scene {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let files = self.files.clone();
+        let test_files = self.test_files.clone();
         let requests = self.requests.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
@@ -145,8 +165,15 @@ impl Scene {
                 let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
                 let request = lines.next().unwrap().unwrap();
                 lines.find(|line| line.as_ref().is_ok_and(|line| line.is_empty()));
-                let path = request.split(' ').nth(1).unwrap().trim_start_matches('/');
-                let (status, body) = match files.get(path) {
+                let path = request.split(' ').nth(1).unwrap();
+                let file = path
+                    .strip_prefix("/releases/latest/")
+                    .and_then(|path| files.get(path))
+                    .or_else(|| {
+                        path.strip_prefix("/releases/test/")
+                            .and_then(|path| test_files.get(path))
+                    });
+                let (status, body) = match file {
                     Some(body) => ("200 OK", body.as_slice()),
                     None => ("404 Not Found", &b""[..]),
                 };
@@ -161,10 +188,13 @@ impl Scene {
         url
     }
 
-    fn run_at(&self, base_url: &str, arguments: &[&str]) -> Output {
-        Command::new(self.exe())
+    fn run_from(&self, mut command: Command, base_url: &str, arguments: &[&str]) -> Output {
+        command
             .arg("update")
             .args(arguments)
+            .env("HOME", self.home.path())
+            .env("APPDATA", self.home.path())
+            .env_remove("XDG_CONFIG_HOME")
             .env("LC_ALL", self.locale)
             .env("MET_UPDATE_BASE_URL", base_url)
             .env("MET_UPDATE_KEYS", self.key.pk.to_base64())
@@ -172,6 +202,10 @@ impl Scene {
             .env("MET_GITHUB_TOKEN", "local-test-value")
             .output()
             .unwrap()
+    }
+
+    fn run_at(&self, base_url: &str, arguments: &[&str]) -> Output {
+        self.run_from(Command::new(self.exe()), base_url, arguments)
     }
 
     fn run(&self, arguments: &[&str]) -> Output {
@@ -194,6 +228,17 @@ impl Scene {
             .collect();
         names.sort();
         names
+    }
+
+    fn channel_file(&self) -> PathBuf {
+        let folder = if cfg!(windows) {
+            "MyEasyToolkit"
+        } else if cfg!(target_os = "macos") {
+            "Library/Application Support/myeasytoolkit"
+        } else {
+            ".config/myeasytoolkit"
+        };
+        self.home.path().join(folder).join("update-channel")
     }
 }
 
@@ -280,6 +325,91 @@ fn an_older_published_version_is_never_installed() {
     assert_code(&output, 0);
     assert!(text(&output).contains("plus ancienne"), "{}", text(&output));
     assert_eq!(scene.installed_files(), [EXE]);
+}
+
+#[test]
+fn the_saved_channel_selects_the_release_and_implicitly_preserves_a_newer_test_build() {
+    let mut scene = Scene::publishing(PUBLISHED);
+    scene.publish_test(PREVIEW);
+    let server = scene.serve();
+    let default = scene.run_at(&server, &["--check"]);
+    assert_code(&default, 100);
+    assert!(text(&default).contains(PUBLISHED));
+    assert!(!scene.channel_file().exists());
+
+    assert_code(&scene.run_at(&server, &["--channel", "test"]), 0);
+    assert_eq!(fs::read_to_string(scene.channel_file()).unwrap(), "test\n");
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 2);
+    let test = scene.run_at(&server, &["--check"]);
+    assert_code(&test, 100);
+    assert!(text(&test).contains(PREVIEW));
+
+    scene.installed = PREVIEW;
+    assert_code(&scene.run_at(&server, &["--channel", "stable"]), 0);
+    assert_eq!(
+        fs::read_to_string(scene.channel_file()).unwrap(),
+        "stable\n"
+    );
+    let stable = scene.run_at(&server, &[]);
+    assert_code(&stable, 0);
+    assert!(text(&stable).contains("plus ancienne"));
+    assert_eq!(scene.installed_files(), [EXE]);
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 6);
+}
+
+#[test]
+fn an_invalid_channel_is_refused_and_an_explicit_choice_can_repair_it() {
+    let scene = Scene::publishing(PUBLISHED);
+    let server = scene.serve();
+    assert_code(&scene.run_at(&server, &["--channel", "nightly"]), 2);
+    assert!(!scene.channel_file().exists());
+    assert_code(&scene.run_at(&server, &["--channel", "test"]), 0);
+    fs::write(scene.channel_file(), "nightly\n").unwrap();
+    assert_failure(&scene.run_at(&server, &[]), "Canal de mise à jour invalide");
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 0);
+    assert_code(&scene.run_at(&server, &["--channel", "stable"]), 0);
+    assert_code(&scene.run_at(&server, &["--check"]), 100);
+}
+
+#[test]
+fn a_signed_prerelease_in_stable_is_refused() {
+    Scene::publishing(PREVIEW).assert_refused("Manifeste");
+}
+
+#[test]
+fn a_downgrade_requires_the_exact_published_version_on_stable() {
+    let mut scene = Scene::publishing(PUBLISHED);
+    scene.installed = "999.0.0-test.1";
+    let server = scene.serve();
+    assert_code(&scene.run_at(&server, &["--channel", "test"]), 0);
+    assert_failure(
+        &scene.run_at(&server, &["--allow-downgrade", PUBLISHED]),
+        "canal stable",
+    );
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 0);
+    assert_code(&scene.run_at(&server, &["--channel", "stable"]), 0);
+    assert_failure(
+        &scene.run_at(&server, &["--allow-downgrade", "0.0.2"]),
+        "version autorisée",
+    );
+    assert_eq!(scene.installed_files(), [EXE]);
+    let before = fs::read(scene.exe()).unwrap();
+    assert_code(&scene.run_at(&server, &["--allow-downgrade", PUBLISHED]), 0);
+    assert!(fs::read(scene.exe()).unwrap() == artifact(PUBLISHED).0);
+    assert!(fs::read(scene.directory.path().join(PREVIOUS)).unwrap() == before);
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 5);
+}
+
+#[cfg(unix)]
+#[test]
+fn installing_from_test_downloads_the_artifact_from_test() {
+    let mut scene = Scene::publishing(PUBLISHED);
+    scene.publish_test(PREVIEW);
+    let server = scene.serve();
+    assert_code(&scene.run_at(&server, &["--channel", "test"]), 0);
+    assert_code(&scene.run_at(&server, &[]), 0);
+    assert!(fs::read(scene.exe()).unwrap() == artifact(PREVIEW).0);
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 3);
 }
 
 #[test]
@@ -386,13 +516,7 @@ fn a_symbolic_link_is_followed_and_kept() {
     let links = tempfile::tempdir().unwrap();
     let link = links.path().join("met");
     std::os::unix::fs::symlink(scene.exe(), &link).unwrap();
-    let output = Command::new(&link)
-        .arg("update")
-        .env("MET_UPDATE_BASE_URL", scene.serve())
-        .env("MET_UPDATE_KEYS", scene.key.pk.to_base64())
-        .env("MET_UPDATE_INSTALLED", INSTALLED)
-        .output()
-        .unwrap();
+    let output = scene.run_from(Command::new(&link), &scene.serve(), &[]);
     assert_code(&output, 0);
     assert!(link.is_symlink());
     assert!(fs::read(scene.exe()).unwrap() == artifact(PUBLISHED).0);
@@ -458,10 +582,9 @@ impl Scene {
                 pixel_height: 0,
             })
             .unwrap();
-        let home = self.directory.path().join("home");
-        fs::create_dir_all(&home).unwrap();
+        let home = self.home.path();
         let mut command = CommandBuilder::new(self.exe());
-        command.cwd(&home);
+        command.cwd(home);
         command.env_remove("XDG_CACHE_HOME");
         command.env_remove("XDG_CONFIG_HOME");
         command.env_remove("MYEASYTOOLKIT_NO_UPDATE_CHECK");
@@ -525,7 +648,8 @@ fn the_interface_announces_a_newer_version_after_one_request_a_day() {
 }
 
 fn check_announcements() {
-    let scene = Scene::publishing(PUBLISHED);
+    let mut scene = Scene::publishing(PUBLISHED);
+    scene.publish_test(PREVIEW);
     let server = scene.serve();
     let silent = ("MYEASYTOOLKIT_NO_UPDATE_CHECK", "1");
     scene.open_until(&server, &[silent], "Local");
@@ -538,4 +662,10 @@ fn check_announcements() {
     assert_eq!(scene.requests.load(Ordering::SeqCst), 2);
     let displayed = scene.open_until(&server, &[silent], "Local");
     assert!(!displayed.contains(&announced), "{displayed}");
+    assert_code(&scene.run_at(&server, &["--channel", "test"]), 0);
+    scene.open_until(&server, &[], &format!("Version {PREVIEW}"));
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 4);
+    assert_code(&scene.run_at(&server, &["--channel", "stable"]), 0);
+    scene.open_until(&server, &[], &announced);
+    assert_eq!(scene.requests.load(Ordering::SeqCst), 4);
 }

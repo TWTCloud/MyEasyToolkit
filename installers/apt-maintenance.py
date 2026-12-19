@@ -1,4 +1,4 @@
-"""Maintain the dedicated stable APT installation of MyEasyToolkit."""
+"""Maintain the dedicated APT installation of MyEasyToolkit."""
 
 import contextlib
 import fcntl
@@ -22,6 +22,7 @@ APP = 'myeasytoolkit'
 RING = 'myeasytoolkit-archive-keyring'
 SOURCE = Path('/etc/apt/sources.list.d/myeasytoolkit.list')
 KEY = Path('/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg')
+TEST_KEY = KEY.with_name('myeasytoolkit-test-keyring.gpg')
 BINARY = Path('/usr/bin/myeasytoolkit')
 README = Path('/usr/share/doc/myeasytoolkit/README.md')
 PACKAGE_DOCS = (README, README.with_name('copyright'), README.with_name('THIRD-PARTY.md'),
@@ -166,8 +167,22 @@ def check_owner(path, package=None):
     return True
 
 
-def source_line(repo, arch, key):
-    return f'deb [arch={arch} signed-by={key}] {repo} stable main\n'
+def source_line(repo, arch, key, suite='stable'):
+    return f'deb [arch={arch} signed-by={key}] {repo} {suite} main\n'
+
+
+def configured_suite(repo):
+    # The first stable releases did not specify an architecture.
+    active = [line.split('#', 1)[0].strip() for line in SOURCE.read_text().splitlines()]
+    active = [line for line in active if line]
+    if len(active) == 1:
+        for suite, key in (('stable', KEY), ('test', TEST_KEY)):
+            expected = (r'deb\s+\[(?:arch=(?:amd64|arm64)\s+)?signed-by='
+                        + re.escape(str(key)) + r'\]\s+' + re.escape(repo)
+                        + rf'/?\s+{suite}\s+main')
+            if re.fullmatch(expected, active[0]):
+                return suite
+    fail('Source APT dédiée à vérifier.', 'Dedicated APT source to check.', SOURCE)
 
 
 def configuration(repo):
@@ -177,18 +192,12 @@ def configuration(repo):
              'An APT configuration directory is mounted separately.')
     source = managed_file(SOURCE, mounted)
     key = managed_file(KEY, mounted)
+    test_key = managed_file(TEST_KEY, mounted)
     check_owner(SOURCE)
     check_owner(KEY, RING)
+    check_owner(TEST_KEY)
     if source:
-        # The first releases did not specify an architecture.
-        historical = (r'deb\s+\[(?:arch=(?:amd64|arm64)\s+)?signed-by='
-                      + re.escape(str(KEY)) + r'\]\s+' + re.escape(repo)
-                      + r'/?\s+stable\s+main')
-        active = [line.split('#', 1)[0].strip() for line in SOURCE.read_text().splitlines()]
-        if not re.fullmatch(historical, ' '.join(line for line in active if line)) or sum(
-            bool(line) for line in active
-        ) != 1:
-            fail('Source APT dédiée à vérifier.', 'Dedicated APT source to check.', SOURCE)
+        configured_suite(repo)
     for path in sources_and_config():
         if path == SOURCE:
             continue
@@ -205,7 +214,7 @@ def configuration(repo):
             fail('Une autre source utilise le dépôt MyEasyToolkit.',
                  'Another source uses the MyEasyToolkit repository.', path)
         for name in re.findall(r'''(?<![\w:/])(/[^\s\[\](),"';=]+)''', data):
-            if Path(name).resolve() in (KEY, SOURCE):
+            if Path(name).resolve() in (KEY, TEST_KEY, SOURCE):
                 fail('Une autre source référence le trousseau ou la source.',
                      'Another source refers to the keyring or to the source.', path)
         if re.search(r'signed-by[^\n]*[\\%]', data, re.I):
@@ -215,12 +224,12 @@ def configuration(repo):
     aliases = [trusted]
     if inspect(trusted_parts, directory=True):
         aliases.extend(trusted_parts.glob('*'))
-    if any(alias.resolve() == KEY for alias in aliases):
+    if any(alias.resolve() in (KEY, TEST_KEY) for alias in aliases):
         fail('Le trousseau MyEasyToolkit est référencé dans la confiance APT globale.',
              'The MyEasyToolkit keyring is part of the global APT trust.')
     return {
         path: identity(info) if info else None
-        for path, info in ((SOURCE, source), (KEY, key))
+        for path, info in ((SOURCE, source), (KEY, key), (TEST_KEY, test_key))
     }
 
 
@@ -246,9 +255,9 @@ def apt_options(source, lists):
     )
 
 
-def update_release(work, repo, arch, key):
+def update_release(work, repo, arch, key, suite='stable'):
     source = work / SOURCE.name
-    source.write_text(source_line(repo, arch, key))
+    source.write_text(source_line(repo, arch, key, suite))
     lists = work / 'lists'
     lists.mkdir(mode=0o755)
     options = apt_options(source, lists)
@@ -259,19 +268,19 @@ def update_release(work, repo, arch, key):
     return options
 
 
-def fetch_release(work, repo, arch, key_hash):
+def fetch_release(work, repo, arch, key_hash, suite='stable'):
     if not re.fullmatch(r'[a-f0-9]{64}', key_hash):
         fail('Somme de contrôle du trousseau officiel manquante dans le lanceur.',
              'The checksum of the official keyring is missing from this script.')
-    key = work / KEY.name
+    key = work / (TEST_KEY if suite == 'test' else KEY).name
     run('curl', '-q', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
         '--proto-redir', '=https', '--max-time', '60', '--max-filesize', '1048576',
-        '--output', key, repo + '/' + KEY.name)
+        '--output', key, repo + '/' + key.name)
     if digest(key) != key_hash:
         fail('Le trousseau téléchargé diffère du trousseau public officiel.',
              'The downloaded keyring differs from the official public keyring.')
     key.chmod(0o644)
-    return update_release(work, repo, arch, key)
+    return update_release(work, repo, arch, key, suite)
 
 
 def check_keyring(work, repo, arch, key, key_hash):
@@ -285,6 +294,21 @@ def check_keyring(work, repo, arch, key, key_hash):
 
 class ArchiveUnavailable(RuntimeError):
     pass
+
+
+def latest_version(options, package):
+    # Unlike policy's candidate, madison lists versions in the repository even
+    # when the local package is newer than every version in the selected suite.
+    latest = ''
+    for line in output('apt-cache', *options, 'madison', package).splitlines():
+        _, version, _ = (field.strip() for field in line.split('|', 2))
+        if not latest or run('dpkg', '--compare-versions', version, 'gt', latest, check=False).returncode == 0:
+            latest = version
+    if not latest:
+        raise ArchiveUnavailable(
+            text('Version absente du dépôt signé.', 'Version missing from the signed repository.')
+            + f' {package}')
+    return latest
 
 
 def download(work, options, package, version, arch):
@@ -428,19 +452,27 @@ def validate_payload():
         check_owner(path, package)
 
 
-def maintain(mode, base, key_hash, arch):
+def maintain(mode, base, key_hash, arch, suite='stable', test_key_hash=''):
     repo = base + '/apt'
     before = configuration(repo)
+    if mode == 'repair' and before[SOURCE]:
+        suite = configured_suite(repo)
+    key_path = TEST_KEY if suite == 'test' else KEY
+    if suite == 'test':
+        key_hash = test_key_hash
+    managed_packages = (APP,) if suite == 'test' else (RING, APP)
     validate_payload()
-    if mode == 'repair' and all(package_state(package)[0] in ('n', 'c') for package in (APP, RING)):
+    if mode == 'repair' and all(package_state(package)[0] in ('n', 'c') for package in managed_packages):
         fail('Aucun paquet MyEasyToolkit à réparer. Lancez l’installation.',
              'No MyEasyToolkit package to repair. Run the installation.')
     with tempfile.TemporaryDirectory(prefix='myeasytoolkit-apt-', dir='/tmp') as directory:
         work = Path(directory)
         work.chmod(0o755)
-        options = fetch_release(work, repo, arch, key_hash)
+        options = fetch_release(work, repo, arch, key_hash, suite)
         print(text('Dépôt APT et signature vérifiés.', 'APT repository and signature verified.'), flush=True)
-        dpkg_options = ('--force-confold',) if mode == 'repair' else ()
+        dpkg_options = ('--refuse-downgrade',)
+        if mode == 'repair':
+            dpkg_options += ('--force-confold',)
         with private_lock(STATUS.parent / 'lock-frontend', False):
             dpkg_env = dict(ENV, DPKG_FRONTEND_LOCKED='true')
             if before != configuration(repo):
@@ -448,7 +480,7 @@ def maintain(mode, base, key_hash, arch):
                      'The APT configuration changed during the check.')
             validate_payload()
             requested = {}
-            for package in (RING, APP):
+            for package in managed_packages:
                 state, version = package_state(package)
                 if mode == 'repair' and state in ('U', 'F'):
                     run('dpkg', *dpkg_options, '--configure', package, env=dpkg_env, check=False)
@@ -460,7 +492,19 @@ def maintain(mode, base, key_hash, arch):
                         continue
                     # An authorised transition ring may differ from the bootstrap
                     # key. Check it against the keyring package from the signed index.
-                requested[package] = version if mode == 'repair' and state not in ('n', 'c') else ''
+                if mode == 'repair' and state not in ('n', 'c'):
+                    requested[package] = version
+                    continue
+                available = latest_version(options, package)
+                if version and run('dpkg', '--compare-versions', available, 'lt', version,
+                                   check=False).returncode == 0:
+                    if package == APP and state == 'i' and verified(APP):
+                        print(text('Version installée plus récente conservée.',
+                                   'Kept the newer installed version.'))
+                        continue
+                    fail(f'La version publiée de {package} est antérieure à la version locale.',
+                         f'The published version of {package} is older than the local one.')
+                requested[package] = available
             packages = {}
             payload = {}
             for package, version in requested.items():
@@ -491,15 +535,18 @@ def maintain(mode, base, key_hash, arch):
             validate_payload()
             key_info = KEY.stat() if before[KEY] else None
             saved_key = KEY.read_bytes() if key_info else None
+            test_key_info = TEST_KEY.stat() if before[TEST_KEY] else None
+            saved_test_key = TEST_KEY.read_bytes() if test_key_info else None
             source_info = SOURCE.stat() if before[SOURCE] else None
             old_source = SOURCE.read_bytes() if source_info else None
             source_changed = False
+            test_key_changed = False
             try:
                 for package, archive in packages.items():
                     run('dpkg', *dpkg_options, '--unpack', archive, env=dpkg_env)
                     run('dpkg', *dpkg_options, '--configure', package, env=dpkg_env)
                 validate_payload()
-                for package in (RING, APP):
+                for package in managed_packages:
                     paths = installed_payload(package)
                     intact = (
                         all(path.is_file() and digest(path) == digest(payload[path]) for path in paths)
@@ -515,7 +562,12 @@ def maintain(mode, base, key_hash, arch):
                         fail('La CLI MyEasyToolkit a renvoyé une réponse inattendue.',
                              'The MyEasyToolkit command gave an unexpected answer.')
                     print(version)
-                source_bytes = source_line(repo, arch, KEY).encode()
+                if suite == 'test':
+                    test_key_bytes = (work / TEST_KEY.name).read_bytes()
+                    if saved_test_key != test_key_bytes or stat.S_IMODE(test_key_info.st_mode) != 0o644:
+                        test_key_changed = True
+                        atomic_write(TEST_KEY, test_key_bytes)
+                source_bytes = source_line(repo, arch, key_path, suite).encode()
                 if old_source != source_bytes:
                     source_changed = True
                     atomic_write(SOURCE, source_bytes)
@@ -534,6 +586,12 @@ def maintain(mode, base, key_hash, arch):
                 elif not KEY.exists() or KEY.read_bytes() != saved_key or KEY.stat().st_mode != key_info.st_mode:
                     atomic_write(KEY, saved_key, stat.S_IMODE(key_info.st_mode),
                                  (key_info.st_uid, key_info.st_gid))
+                if test_key_changed:
+                    if test_key_info is None:
+                        unlink(TEST_KEY)
+                    else:
+                        atomic_write(TEST_KEY, saved_test_key, stat.S_IMODE(test_key_info.st_mode),
+                                     (test_key_info.st_uid, test_key_info.st_gid))
                 raise
     print(text('Opération terminée. Lancez myeasytoolkit.', 'Done. Run myeasytoolkit.'))
 
@@ -549,8 +607,8 @@ def residual_plan(repo, hashes):
                 files[path] = identity(info)
             elif info:
                 print(text('Fichier conservé, appartenance non établie.', 'File kept, owner unknown.'), path)
-    for path in LISTS.glob('packages.myeasytoolkit.com_apt_dists_stable_*'):
-        if re.fullmatch(r'packages\.myeasytoolkit\.com_apt_dists_stable_(?:InRelease|Release(?:\.gpg)?|main_binary-(?:amd64|arm64)_Packages(?:\.[a-z0-9]+)?)', path.name):
+    for path in LISTS.glob('packages.myeasytoolkit.com_apt_dists_*'):
+        if re.fullmatch(r'packages\.myeasytoolkit\.com_apt_dists_(?:stable|test)_(?:InRelease|Release(?:\.gpg)?|main_binary-(?:amd64|arm64)_Packages(?:\.[a-z0-9]+)?)', path.name):
             info = managed_file(path, mounted)
             if info:
                 check_owner(path)
@@ -666,7 +724,7 @@ def uninstall(repo, hashes):
 
 
 def main():
-    mode, base, key_hash, binary_hashes, readme_hashes = sys.argv[1:]
+    mode, base, key_hash, binary_hashes, readme_hashes, suite, test_key_hash = sys.argv[1:]
     if os.geteuid() != 0:
         fail('Cette opération APT nécessite les droits administrateur.',
              'This APT operation requires administrator rights.')
@@ -681,7 +739,7 @@ def main():
             if managed_file(JOURNAL, mounts()):
                 fail('Une purge MyEasyToolkit est en cours. Relancez la désinstallation pour la terminer.',
                      'A MyEasyToolkit purge is in progress. Run the removal again to finish it.')
-            maintain(mode, base, key_hash, arch)
+            maintain(mode, base, key_hash, arch, suite, test_key_hash)
 
 
 def interrupt(_number, _frame):
