@@ -466,8 +466,25 @@ fn draw(frame: &mut Frame, state: &State, theme: Theme) -> Zones {
 
 /// Run a confirmed script until it ends and, outside a series, until the user leaves it.
 pub fn run(run: &Run, theme: Theme) -> Result<Outcome, Problem> {
-    let (command, _temporary) = prepare_script(&run.entry, &run.code.bytes)?;
+    let (command, _temporary) = prepare_script(&run.entry, &run.code.bytes, &run.options)?;
     run_command(run, &command, theme).map_err(|error| (t().console_problem)(&error.to_string()))
+}
+
+fn pty_command(command: &Command) -> CommandBuilder {
+    let mut builder = CommandBuilder::new(command.get_program());
+    builder.args(command.get_args());
+    for (name, value) in command.get_envs() {
+        if let Some(value) = value {
+            builder.env(name, value);
+        } else {
+            builder.env_remove(name);
+        }
+    }
+    builder.env_remove(GITHUB_TOKEN_ENV);
+    if let Some(dir) = command.get_current_dir() {
+        builder.cwd(dir);
+    }
+    builder
 }
 
 fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome> {
@@ -479,16 +496,17 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
     let pair = native_pty_system()
         .openpty(dimensions)
         .map_err(io::Error::other)?;
-    let mut builder = CommandBuilder::new(command.get_program());
-    builder.args(command.get_args());
-    builder.env_remove(GITHUB_TOKEN_ENV);
-    if let Some(dir) = command.get_current_dir() {
-        builder.cwd(dir);
-    }
     let mut child = pair
         .slave
-        .spawn_command(builder)
-        .map_err(io::Error::other)?;
+        .spawn_command(pty_command(command))
+        .map_err(|error| {
+            // Some PTY backends include the full command line in a spawn error.
+            if run.options.len() > 0 {
+                io::Error::other(t().spawn_options_failed)
+            } else {
+                io::Error::other(error)
+            }
+        })?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
     let mut writer = pair.master.take_writer().map_err(io::Error::other)?;

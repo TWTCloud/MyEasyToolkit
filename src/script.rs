@@ -1,6 +1,7 @@
 use crate::{
     description,
     repository::{Entry, GITHUB_TOKEN_ENV},
+    run_options::RunOptions,
     texts::{t, Problem},
 };
 use std::{
@@ -91,7 +92,6 @@ fn find_program(paths: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
 
 fn script_command(interpreter: &Path, script_path: &Path, is_ps: bool, windows: bool) -> Command {
     let mut command = Command::new(interpreter);
-    command.env_remove(GITHUB_TOKEN_ENV);
     if is_ps {
         command.arg("-NoProfile");
         if windows {
@@ -108,6 +108,7 @@ fn script_command(interpreter: &Path, script_path: &Path, is_ps: bool, windows: 
 pub fn prepare_script(
     entry: &Entry,
     data: &[u8],
+    options: &RunOptions,
 ) -> Result<(Command, Option<tempfile::TempDir>), Problem> {
     let shell = shell(entry).ok_or_else(|| t().invalid_path.problem())?;
     let is_ps = shell == Shell::PowerShell;
@@ -136,16 +137,34 @@ pub fn prepare_script(
     let interpreter = interpreters
         .path(shell)
         .ok_or_else(|| (t().shell_missing)(shell))?;
-    Ok((
-        script_command(interpreter, &path, is_ps, cfg!(windows)),
-        temporary,
-    ))
+    let interpreter = std::path::absolute(interpreter).map_err(failed)?;
+    let mut command = script_command(&interpreter, &path, is_ps, cfg!(windows));
+    command.args(&options.arguments);
+    if !options.environment.is_empty() {
+        // The PTY chooses its working directory from HOME or USERPROFILE by default.
+        // Keep that choice independent of the environment passed to this script.
+        if let Some(dir) = std::env::home_dir()
+            .filter(|dir| dir.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+        {
+            command.current_dir(dir);
+        }
+    }
+    command.envs(
+        options
+            .environment
+            .iter()
+            .map(|(name, value)| (name, value)),
+    );
+    command.env_remove(GITHUB_TOKEN_ENV);
+    Ok((command, temporary))
 }
 
 /// Run a script without the console; `Err` holds its exit code.
 #[cfg(test)]
 pub fn execute_script(entry: &Entry, data: &[u8]) -> Result<(), Option<i32>> {
-    let (mut command, _temporary) = prepare_script(entry, data).map_err(|_| None)?;
+    let (mut command, _temporary) =
+        prepare_script(entry, data, &RunOptions::default()).map_err(|_| None)?;
     let status = command.status().map_err(|_| None)?;
     if status.success() {
         Ok(())
@@ -169,7 +188,7 @@ mod tests {
             url: Url::parse("https://example.test/script.sh").unwrap(),
             directory: false,
         };
-        let (_, temporary) = prepare_script(&entry, b"exit 0\n").unwrap();
+        let (_, temporary) = prepare_script(&entry, b"exit 0\n", &RunOptions::default()).unwrap();
         let directory = temporary.unwrap();
         let permissions = directory.path().metadata().unwrap().permissions();
         assert_eq!(permissions.mode() & 0o077, 0);

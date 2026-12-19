@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn run_interactive_failure(batch: bool) {
+fn run_interactive_failure(batch: bool, with_options: bool) {
     // Ces tests peuvent planter avec la pile par défaut sur Linux amd64/musl.
     if cfg!(all(
         target_os = "linux",
@@ -15,7 +15,7 @@ fn run_interactive_failure(batch: bool) {
     )) {
         let result = thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
-            .spawn(move || check_interactive_failure(batch))
+            .spawn(move || check_interactive_failure(batch, with_options))
             .unwrap()
             .join();
         if let Err(panic) = result {
@@ -23,16 +23,26 @@ fn run_interactive_failure(batch: bool) {
         }
         return;
     }
-    check_interactive_failure(batch);
+    check_interactive_failure(batch, with_options);
 }
 
-fn check_interactive_failure(batch: bool) {
+fn check_interactive_failure(batch: bool, with_options: bool) {
     let directory = tempfile::tempdir().unwrap();
     let profile = tempfile::tempdir().unwrap();
     let (filename, script) = if cfg!(windows) {
         ("test.ps1", "if ($null -ne [Environment]::GetEnvironmentVariable('MET_GITHUB_TOKEN')) { exit 83 }\n$answer = Read-Host 'REPONSE?'\n[Console]::Error.WriteLine(\"ERREUR: $answer\")\nexit 1\n")
     } else {
         ("test.sh", "#!/usr/bin/env bash\nif [ -n \"${MET_GITHUB_TOKEN+x}\" ]; then exit 83; fi\nprintf 'REPONSE? '\nread -r answer\nprintf 'ERREUR: %s\\n' \"$answer\" >&2\nexit 1\n")
+    };
+    let options = if cfg!(windows) {
+        "Write-Host ('OPTIONS [{0}] [{1}]' -f $args[0], $env:MET_OPTIONS_TEST)\n"
+    } else {
+        "printf 'OPTIONS [%s] [%s]\\n' \"$1\" \"$MET_OPTIONS_TEST\"\n"
+    };
+    let script = if with_options {
+        format!("{options}{script}")
+    } else {
+        script.to_owned()
     };
     std::fs::write(directory.path().join(filename), script).unwrap();
     let pty = native_pty_system()
@@ -90,11 +100,35 @@ fn check_interactive_failure(batch: bool) {
         writer.write_all(b"\r").unwrap();
         wait_for("Exécuter ce script");
     }
+    if with_options {
+        writer.write_all(b"aa").unwrap();
+        wait_for("Un argument");
+        writer.write_all(b"hello world\r").unwrap();
+        wait_for("hello world");
+        writer.write_all(b"v").unwrap();
+        wait_for("Nom de la variable");
+        writer.write_all(b"MET_OPTIONS_TEST\r").unwrap();
+        wait_for("Valeur de la variable");
+        writer.write_all(b"env=value\r").unwrap();
+        wait_for("MET_OPTIONS_TEST =");
+        writer.write_all(b"v").unwrap();
+        wait_for("Nom de la variable");
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        writer.write_all(format!("{home}\r").as_bytes()).unwrap();
+        wait_for("Valeur de la variable");
+        writer.write_all(b"\r").unwrap();
+        wait_for(&format!("{home} ="));
+        writer.write_all(b"s").unwrap();
+        wait_for("1 arg. · 2 var.");
+    }
     // Une réponse n'est prise en compte qu'après le délai d'un double-clic.
     thread::sleep(Duration::from_secs(1));
     writer.write_all(b"x").unwrap();
     // Le code affiché avant la confirmation contient aussi la question.
     wait_for("En cours");
+    if with_options {
+        wait_for("OPTIONS [hello world] [env=value]");
+    }
     let console = wait_for("REPONSE?");
     assert!(
         !console.contains("ce script"),
@@ -137,10 +171,15 @@ fn check_interactive_failure(batch: bool) {
 
 #[test]
 fn single_script_has_a_clean_console() {
-    run_interactive_failure(false);
+    run_interactive_failure(false, false);
 }
 
 #[test]
 fn batch_script_has_a_clean_console() {
-    run_interactive_failure(true);
+    run_interactive_failure(true, false);
+}
+
+#[test]
+fn script_receives_the_confirmed_argument_and_variable() {
+    run_interactive_failure(false, true);
 }

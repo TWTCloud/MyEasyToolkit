@@ -1,7 +1,7 @@
 //! Mouse. Zones are recorded while drawing, so a click always matches what is on screen.
 use crate::{
     app::{Action, App, Dialog, Focus, Overlay, Report, Sheet},
-    keys::Command,
+    keys::{secret_field, Command},
     location::Source,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -113,7 +113,13 @@ impl App {
                 | Dialog::Output { reader, .. }
                 | Dialog::Help(reader) => reader.scroll_by(delta),
                 Dialog::SavedSources { .. } => self.move_saved_cursor(delta),
-                Dialog::Series { cursor } => {
+                Dialog::Options(editor) if editor.field.is_none() => {
+                    editor.cursor = editor
+                        .cursor
+                        .saturating_add_signed(delta)
+                        .min(editor.options.len().saturating_sub(1));
+                }
+                Dialog::Series { cursor, .. } => {
                     *cursor = cursor
                         .saturating_add_signed(delta)
                         .min(self.selection.len().saturating_sub(1))
@@ -174,16 +180,11 @@ impl App {
             Target::Command(command) => self.command(command),
             Target::Key(code) => self.key(KeyEvent::new(code, KeyModifiers::NONE)),
             Target::Field => {
-                let secret = matches!(
-                    self.overlays.last(),
-                    Some(Overlay {
-                        dialog: Dialog::Password { .. },
-                        ..
-                    })
-                );
-                if let Some(overlay) = self.overlays.last_mut() {
-                    overlay.button = None;
-                }
+                let Some(overlay) = self.overlays.last_mut() else {
+                    return;
+                };
+                let secret = secret_field(&overlay.dialog);
+                overlay.button = None;
                 if let Some(input) = self.field() {
                     input.click(area.width.into(), (x - area.x).into(), secret);
                 }
@@ -193,13 +194,16 @@ impl App {
                     return;
                 };
                 overlay.button = None;
-                if let Dialog::SavedSources { cursor }
-                | Dialog::Series { cursor }
-                | Dialog::Report(Report { cursor, .. }) = &mut overlay.dialog
-                {
-                    if std::mem::replace(cursor, row) == row {
-                        self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                match &mut overlay.dialog {
+                    Dialog::Options(editor) if editor.field.is_none() => editor.cursor = row,
+                    Dialog::SavedSources { cursor }
+                    | Dialog::Series { cursor, .. }
+                    | Dialog::Report(Report { cursor, .. }) => {
+                        if std::mem::replace(cursor, row) == row {
+                            self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                        }
                     }
+                    _ => {}
                 }
             }
             Target::Button(index) => self.press(index),

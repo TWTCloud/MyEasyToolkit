@@ -12,6 +12,8 @@ Le site public fournit les instructions d’installation. Les préversions GitHu
 2. Lancez `myeasytoolkit`, puis choisissez **Local**, **HTTP** ou **GitHub**.
 3. Ouvrez un script avec Entrée, relisez son code, puis appuyez sur `x` pour l’exécuter.
 
+Utilisez **Options** dans la confirmation pour transmettre des arguments et des variables d’environnement à ce script.
+
 ```sh
 myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
