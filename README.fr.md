@@ -17,7 +17,10 @@ Utilisez **Options** dans la confirmation pour transmettre des arguments et des 
 ```sh
 myeasytoolkit
 myeasytoolkit https://github.com/community-scripts/ProxmoxVE
+myeasytoolkit run https://scripts.exemple.fr/outils/sauvegarde.sh
 ```
+
+`run` ouvre un script à relire et confirmer dans un terminal interactif. Sous Unix, la confirmation d’un script seul peut aussi demander `sudo`.
 
 Naviguez avec les flèches, cherchez avec `/`, cochez plusieurs scripts avec Espace et quittez avec `q` ; `?` affiche l’aide. La prise en charge de la souris dépend du terminal. La console intégrée affiche la sortie des scripts et accepte les saisies.
 

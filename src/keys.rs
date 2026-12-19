@@ -105,6 +105,8 @@ pub enum Topic {
     Scroll,
     Execute,
     RunOptions,
+    #[cfg(unix)]
+    Elevate,
     StopOnError,
     Interrupt,
     History,
@@ -138,6 +140,7 @@ pub const SAVE: KeyCode = char('s');
 pub const OPTIONS: KeyCode = char('a');
 const ADD_FAVORITE: KeyCode = char('a');
 const REMOVE_FAVORITE: KeyCode = char('d');
+const SUDO: KeyCode = char('u');
 const ADD_ARGUMENT: KeyCode = char('a');
 const ADD_VARIABLE: KeyCode = char('v');
 
@@ -194,6 +197,8 @@ pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
             ),
             (Topic::Execute, Keys::Execute),
             (Topic::RunOptions, Keys::Other(&[OPTIONS])),
+            #[cfg(unix)]
+            (Topic::Elevate, Keys::Other(&[SUDO])),
         ],
     ),
     (
@@ -336,10 +341,13 @@ pub fn buttons(app: &App, dialog: &Dialog) -> Vec<Button> {
             Contents::Failed(_) => vec![back, Button::new(RETRY, t.retry)],
             _ if app.ready_script(sheet).is_some() => {
                 let mut buttons = vec![back];
-                if !sheet.in_series {
+                if app.runnable(sheet).is_some() {
                     buttons.push(Button::new(EXECUTE, t.execute));
                 }
                 buttons.push(Button::new(OPTIONS, t.run_options));
+                if sheet.sudo_available {
+                    buttons.push(Button::new(SUDO, (t.sudo_button)(sheet.elevate)));
+                }
                 buttons
             }
             _ => vec![back],
@@ -773,6 +781,7 @@ impl App {
             }
             (Dialog::Script(_), char) if is_yes(char) => self.run_sheet(),
             (Dialog::Script(_), OPTIONS) => self.configure_run(),
+            (Dialog::Script(_), SUDO) => self.toggle_sudo(),
             (Dialog::Script(sheet), RETRY) if matches!(sheet.contents, Contents::Failed(_)) => {
                 self.retry_reading()
             }

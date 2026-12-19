@@ -1,5 +1,6 @@
 use crate::{
     description,
+    elevation::Elevation,
     repository::{Entry, GITHUB_TOKEN_ENV},
     run_options::RunOptions,
     texts::{t, Problem},
@@ -104,18 +105,31 @@ fn script_command(interpreter: &Path, script_path: &Path, is_ps: bool, windows: 
     command
 }
 
-/// The command that runs a script, with the private folder that holds it when it was downloaded.
+pub fn can_use_sudo(shell: Shell) -> bool {
+    Elevation::detect(shell).is_some()
+}
+
+/// A confirmed script, with a private copy for downloads and elevated runs.
 pub fn prepare_script(
     entry: &Entry,
     data: &[u8],
     options: &RunOptions,
+    elevate: bool,
 ) -> Result<(Command, Option<tempfile::TempDir>), Problem> {
     let shell = shell(entry).ok_or_else(|| t().invalid_path.problem())?;
     let is_ps = shell == Shell::PowerShell;
     let failed = |error: std::io::Error| (t().console_problem)(&error.to_string());
-    let (path, temporary) = match entry.url.to_file_path() {
-        Ok(path) => (path, None),
-        Err(()) => {
+    let sudo = if elevate {
+        if !options.environment.is_empty() {
+            return Err(t().sudo_environment.problem());
+        }
+        Some(Elevation::detect(shell).ok_or_else(|| t().sudo_unavailable.problem())?)
+    } else {
+        None
+    };
+    let (path, temporary) = match (entry.url.to_file_path(), elevate) {
+        (Ok(path), false) => (path, None),
+        _ => {
             let mut builder = tempfile::Builder::new();
             builder.prefix("myeasytoolkit-");
             #[cfg(unix)]
@@ -124,7 +138,23 @@ pub fn prepare_script(
 
                 builder.permissions(std::fs::Permissions::from_mode(0o700));
             }
-            let dir = builder.tempdir().map_err(failed)?;
+            let dir = if elevate {
+                // Use the system's sticky temporary directory for privileged runs.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let metadata = std::fs::metadata("/tmp").map_err(failed)?;
+                    if metadata.uid() != 0
+                        || (metadata.mode() & 0o022 != 0 && metadata.mode() & 0o1000 == 0)
+                    {
+                        return Err(t().sudo_unavailable.problem());
+                    }
+                }
+                builder.tempdir_in("/tmp")
+            } else {
+                builder.tempdir()
+            }
+            .map_err(failed)?;
             let path = dir
                 .path()
                 .join(if is_ps { "script.ps1" } else { "script.sh" });
@@ -133,6 +163,9 @@ pub fn prepare_script(
             (path, Some(dir))
         }
     };
+    if let Some(sudo) = sudo {
+        return Ok((sudo.command(&path, data, &options.arguments), temporary));
+    }
     let interpreters = Interpreters::detect();
     let interpreter = interpreters
         .path(shell)
@@ -164,7 +197,7 @@ pub fn prepare_script(
 #[cfg(test)]
 pub fn execute_script(entry: &Entry, data: &[u8]) -> Result<(), Option<i32>> {
     let (mut command, _temporary) =
-        prepare_script(entry, data, &RunOptions::default()).map_err(|_| None)?;
+        prepare_script(entry, data, &RunOptions::default(), false).map_err(|_| None)?;
     let status = command.status().map_err(|_| None)?;
     if status.success() {
         Ok(())
@@ -180,6 +213,28 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn elevated_local_scripts_use_a_private_copy_of_the_confirmed_bytes() {
+        if !can_use_sudo(Shell::Bash) {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("test.sh");
+        std::fs::write(&path, "local bytes").unwrap();
+        let entry = Entry {
+            name: "test.sh".into(),
+            url: Url::from_file_path(path).unwrap(),
+            directory: false,
+        };
+        let (_, private) =
+            prepare_script(&entry, b"confirmed bytes", &RunOptions::default(), true).unwrap();
+        assert_eq!(
+            std::fs::read(private.unwrap().path().join("script.sh")).unwrap(),
+            b"confirmed bytes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn downloaded_scripts_have_a_private_temporary_directory() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -188,7 +243,8 @@ mod tests {
             url: Url::parse("https://example.test/script.sh").unwrap(),
             directory: false,
         };
-        let (_, temporary) = prepare_script(&entry, b"exit 0\n", &RunOptions::default()).unwrap();
+        let (_, temporary) =
+            prepare_script(&entry, b"exit 0\n", &RunOptions::default(), false).unwrap();
         let directory = temporary.unwrap();
         let permissions = directory.path().metadata().unwrap().permissions();
         assert_eq!(permissions.mode() & 0o077, 0);

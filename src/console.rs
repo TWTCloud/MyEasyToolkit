@@ -466,18 +466,28 @@ fn draw(frame: &mut Frame, state: &State, theme: Theme) -> Zones {
 
 /// Run a confirmed script until it ends and, outside a series, until the user leaves it.
 pub fn run(run: &Run, theme: Theme) -> Result<Outcome, Problem> {
-    let (command, _temporary) = prepare_script(&run.entry, &run.code.bytes, &run.options)?;
+    let (command, _temporary) =
+        prepare_script(&run.entry, &run.code.bytes, &run.options, run.elevate)?;
     run_command(run, &command, theme).map_err(|error| (t().console_problem)(&error.to_string()))
 }
 
-fn pty_command(command: &Command) -> CommandBuilder {
+fn pty_command(command: &Command, elevate: bool) -> CommandBuilder {
     let mut builder = CommandBuilder::new(command.get_program());
     builder.args(command.get_args());
-    for (name, value) in command.get_envs() {
-        if let Some(value) = value {
-            builder.env(name, value);
-        } else {
-            builder.env_remove(name);
+    if elevate {
+        builder.env_clear();
+        for name in ["TERM", "LANG", "LC_ALL", "LC_MESSAGES"] {
+            if let Some(value) = std::env::var_os(name) {
+                builder.env(name, value);
+            }
+        }
+    } else {
+        for (name, value) in command.get_envs() {
+            if let Some(value) = value {
+                builder.env(name, value);
+            } else {
+                builder.env_remove(name);
+            }
         }
     }
     builder.env_remove(GITHUB_TOKEN_ENV);
@@ -496,9 +506,11 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
     let pair = native_pty_system()
         .openpty(dimensions)
         .map_err(io::Error::other)?;
+    let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
+    let mut writer = pair.master.take_writer().map_err(io::Error::other)?;
     let mut child = pair
         .slave
-        .spawn_command(pty_command(command))
+        .spawn_command(pty_command(command, run.elevate))
         .map_err(|error| {
             // Some PTY backends include the full command line in a spawn error.
             if run.options.len() > 0 {
@@ -508,8 +520,6 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
             }
         })?;
     drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
-    let mut writer = pair.master.take_writer().map_err(io::Error::other)?;
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(128);
     thread::spawn(move || {
         let mut buf = [0u8; 8192];
@@ -668,9 +678,15 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
             }
         }
     })();
-    if result.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+    if result.is_err() && completed.is_none() {
+        #[cfg(unix)]
+        let stopped = run.elevate && stop_sudo(&mut *child);
+        #[cfg(not(unix))]
+        let stopped = false;
+        if !stopped {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
     Ok(Outcome {
         rerun: result?,
@@ -680,9 +696,43 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
     })
 }
 
+#[cfg(unix)]
+fn stop_sudo(child: &mut dyn portable_pty::Child) -> bool {
+    use rustix::process::{kill_process, Pid, Signal};
+
+    let Some(pid) = child.process_id().and_then(|pid| Pid::from_raw(pid as i32)) else {
+        return false;
+    };
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return true;
+    }
+    // Let sudo relay the termination signal to the privileged command.
+    if kill_process(pid, Signal::TERM).is_ok() {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(_)) => return true,
+                Ok(None) => thread::sleep(Duration::from_millis(25)),
+                Err(_) => break,
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sudo_pty_does_not_use_script_environment_options() {
+        let mut command = Command::new("sudo");
+        command.env("SUDO_PROMPT", "custom prompt");
+        command.env(GITHUB_TOKEN_ENV, "test token");
+        let isolated = pty_command(&command, true);
+        assert!(isolated.get_env("SUDO_PROMPT").is_none());
+        assert!(isolated.get_env(GITHUB_TOKEN_ENV).is_none());
+    }
     #[test]
     fn input_encodes_navigation_control_and_unicode() {
         assert_eq!(

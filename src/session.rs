@@ -1,11 +1,12 @@
 //! The interactive session: terminal setup, event loop, and the only place that runs scripts.
 use crate::{
-    app::{App, Tone},
+    app::{App, Contents, Dialog, Tone},
     console,
     journal::Journal,
     paths,
+    repository::run_entry,
     saved_sources::SavedSources,
-    texts::t,
+    texts::{t, Problem},
     update,
     view::draw,
 };
@@ -23,7 +24,7 @@ use ratatui::{
     Terminal,
 };
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     panic, thread,
     time::Duration,
 };
@@ -35,19 +36,49 @@ pub fn launch(address: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
         .transpose();
     let read_failed = saved.is_err();
     app.saved_sources = saved.ok().flatten().unwrap_or_default();
-    app.journal = paths::state_directory().map(|directory| Journal::new(directory.join("journal")));
+    app.journal = journal();
     app.start(address);
     if read_failed {
         app.say(Tone::Failure, t().saved_sources_read_failed);
     }
     app.releases = Some(update::announcements());
-    restore_on_panic();
-    let result = interact(&mut app);
-    restore_terminal();
-    Ok(result?)
+    interact_and_restore(&mut app, false)?;
+    Ok(())
 }
 
-fn interact(app: &mut App) -> io::Result<()> {
+pub fn launch_run(address: Option<&str>) -> Result<i32, Box<dyn std::error::Error>> {
+    let report = |Problem { cause, advice }| {
+        eprintln!("{cause}\n{advice}");
+        Ok(2)
+    };
+    let Some(address) = address else {
+        return report(t().run_usage.problem());
+    };
+    let entry = match run_entry(address) {
+        Ok(entry) => entry,
+        Err(problem) => return report(problem),
+    };
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return report(t().run_terminal.problem());
+    }
+    let mut app = App::new()?;
+    app.journal = journal();
+    app.read_direct(entry);
+    Ok(interact_and_restore(&mut app, true)?)
+}
+
+fn journal() -> Option<Journal> {
+    paths::state_directory().map(|directory| Journal::new(directory.join("journal")))
+}
+
+fn interact_and_restore(app: &mut App, direct: bool) -> io::Result<i32> {
+    restore_on_panic();
+    let result = interact(app, direct);
+    restore_terminal();
+    result
+}
+
+fn interact(app: &mut App, direct: bool) -> io::Result<i32> {
     enable_raw_mode()?;
     execute!(
         io::stdout(),
@@ -56,7 +87,7 @@ fn interact(app: &mut App) -> io::Result<()> {
         EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    event_loop(&mut terminal, app)
+    event_loop(&mut terminal, app, direct)
 }
 
 /// Each step is tried even when the previous one failed: there is nothing better left to do.
@@ -88,13 +119,33 @@ fn restore_on_panic() {
     }));
 }
 
-fn event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> io::Result<()> {
+fn event_loop<B: Backend>(
+    terminal: &mut Terminal<B>,
+    app: &mut App,
+    direct: bool,
+) -> io::Result<i32> {
+    let mut exit_code = None;
+    let mut read_failed = false;
     while !app.quit {
         app.poll();
         if let Some(run) = app.next_run() {
             let outcome = console::run(&run, app.theme);
+            if direct {
+                exit_code = Some(outcome.as_ref().map_or(1, |outcome| outcome.code as i32));
+            }
             app.finish_run(run, outcome);
             continue;
+        }
+        if direct {
+            if let Some(overlay) = app.overlays.last() {
+                read_failed = match &overlay.dialog {
+                    Dialog::Script(sheet) => matches!(sheet.contents, Contents::Failed(_)),
+                    Dialog::Problem { .. } => true,
+                    _ => read_failed,
+                };
+            } else if app.loading.is_none() {
+                break;
+            }
         }
         draw_app(terminal, app)?;
         if !event::poll(Duration::from_millis(100))? {
@@ -107,7 +158,12 @@ fn event_loop<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> io::Resu
             _ => {}
         }
     }
-    Ok(())
+    let canceled = crate::texts::INTERRUPTED as i32;
+    Ok(if direct {
+        exit_code.unwrap_or(if read_failed { 1 } else { canceled })
+    } else {
+        0
+    })
 }
 
 // Returning from script execution switches back to an empty alternate screen.

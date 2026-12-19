@@ -286,6 +286,26 @@ pub static FRENCH: Texts = Texts {
     empty_file: "Ce fichier est vide.",
     run_question: "Exécuter ce script avec vos droits ?",
     run_question_short: "Exécuter ?",
+    sudo_button: |enabled| if enabled { "sudo actif" } else { "sudo inactif" },
+    sudo_warning: "S’exécute en administrateur (root) via sudo.",
+    sudo_question: "Exécuter via sudo ?",
+    sudo_unavailable: Fixed(
+        "sudo ou l’interpréteur système est indisponible.",
+        "Revenez à la confirmation et choisissez les droits ordinaires.",
+    ),
+    sudo_environment: Fixed(
+        "Retirez les variables saisies ou désactivez sudo.",
+        "Vous pouvez conserver les arguments du script.",
+    ),
+    sudo_verification_failed: "La vérification du script confirmé pour sudo a échoué.",
+    run_usage: Fixed(
+        "Usage : myeasytoolkit run <url>",
+        "Saisissez l’URL d’un script Bash ou PowerShell sans identifiants ni paramètres d’URL.",
+    ),
+    run_terminal: Fixed(
+        "myeasytoolkit run requiert un terminal interactif.",
+        "Ouvrez un terminal pour relire et confirmer le script.",
+    ),
     run_options: "Options",
     apply_options: "Appliquer",
     add_option: "Ajouter",
@@ -448,6 +468,8 @@ pub static FRENCH: Texts = Texts {
         Topic::Scroll => "Faire défiler le code",
         Topic::Execute => "Exécuter, après lecture",
         Topic::RunOptions => "Configurer les arguments et variables de ce script",
+        #[cfg(unix)]
+        Topic::Elevate => "Pour un script seul : choisir sudo, puis confirmer",
         Topic::StopOnError => "Dans une série : arrêter ou non à la première erreur",
         Topic::Interrupt => "Interrompre le script",
         Topic::History => "Remonter dans la sortie, ou avec la molette",
@@ -504,6 +526,7 @@ pub static FRENCH: Texts = Texts {
     usage: "\
 Usage : myeasytoolkit [ADRESSE]
         myeasytoolkit update [--check]
+        myeasytoolkit run <url>
 
 Trouvez un script Bash ou PowerShell, lisez son code, puis lancez-le.
 
@@ -516,6 +539,7 @@ Options
   -h, --help         afficher cette aide
   -V, --version      afficher la version
   update [--check]   mettre l’outil à jour hors APT, ou seulement vérifier
+  run <url>          ouvrir un script à relire et confirmer dans le terminal
 ",
     usage_notes: "\
 Variables d’environnement
@@ -524,8 +548,7 @@ Variables d’environnement
   MYEASYTOOLKIT_NO_UPDATE_CHECK=1  ne pas chercher de nouvelle version
   LC_ALL, LANG                     langue : français (fr_FR), sinon anglais
 
-Rien ne s’exécute sans confirmation. Les scripts ont les droits de votre compte :
-lisez-les avant de les lancer.
+Relisez les scripts avant de confirmer l’exécution. Ils utilisent par défaut les droits de votre compte.
 Guide : https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/usage.fr.md",
     sources_of_this_version: |url| format!("Sources de cette version : {url}"),
     yes: KeyCode::Char('o'),

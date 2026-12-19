@@ -286,6 +286,26 @@ pub static ENGLISH: Texts = Texts {
     empty_file: "This file is empty.",
     run_question: "Run this script with your permissions?",
     run_question_short: "Run it?",
+    sudo_button: |enabled| if enabled { "sudo on" } else { "sudo off" },
+    sudo_warning: "Runs as administrator (root) through sudo.",
+    sudo_question: "Run with sudo?",
+    sudo_unavailable: Fixed(
+        "A trusted sudo or interpreter is unavailable.",
+        "Return to the confirmation and choose regular permissions.",
+    ),
+    sudo_environment: Fixed(
+        "Remove environment options or turn off sudo.",
+        "You can keep the script arguments.",
+    ),
+    sudo_verification_failed: "The confirmed script could not be verified for execution with sudo.",
+    run_usage: Fixed(
+        "Usage: myeasytoolkit run <url>",
+        "Use the URL of a Bash or PowerShell script without credentials or URL parameters.",
+    ),
+    run_terminal: Fixed(
+        "myeasytoolkit run requires an interactive terminal.",
+        "Open a terminal to read and confirm the script.",
+    ),
     run_options: "Options",
     apply_options: "Apply",
     add_option: "Add",
@@ -448,6 +468,8 @@ pub static ENGLISH: Texts = Texts {
         Topic::Scroll => "Scroll the code",
         Topic::Execute => "Run, after reading",
         Topic::RunOptions => "Set arguments and environment for this script",
+        #[cfg(unix)]
+        Topic::Elevate => "On a single script: choose sudo and confirm separately",
         Topic::StopOnError => "In a batch: whether to stop at the first error",
         Topic::Interrupt => "Interrupt the script",
         Topic::History => "Scroll back through the output, or use the wheel",
@@ -504,6 +526,7 @@ pub static ENGLISH: Texts = Texts {
     usage: "\
 Usage: myeasytoolkit [ADDRESS]
        myeasytoolkit update [--check]
+       myeasytoolkit run <url>
 
 Find a Bash or PowerShell script, read its code, then run it.
 
@@ -516,6 +539,7 @@ Options
   -h, --help         show this help
   -V, --version      show the version
   update [--check]   update the tool (installed without APT), or only check
+  run <url>          open a script for review and confirmation in the terminal
 ",
     usage_notes: "\
 Environment variables
@@ -524,8 +548,7 @@ Environment variables
   MYEASYTOOLKIT_NO_UPDATE_CHECK=1  do not look for a new version
   LC_ALL, LANG                     language: French (fr_FR), otherwise English
 
-Nothing runs without confirmation. Scripts have the permissions of your account:
-read them before running them.
+Read scripts before confirming execution. They use your account's permissions by default.
 Guide: https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/usage.en.md",
     sources_of_this_version: |url| format!("Source code of this version: {url}"),
     yes: KeyCode::Char('y'),

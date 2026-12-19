@@ -7,10 +7,13 @@ use crate::{
     journal::{self, Journal, ResultStatus},
     location::{is_within, location_label, short_label, source_for, Source},
     mouse::Zones,
-    repository::{github_root, github_url, normalize_url, Entry, FetchError, Repository, Tree},
+    repository::{
+        github_contents, github_root, github_url, normalize_url, Entry, FetchError, Repository,
+        Tree,
+    },
     run_options::{OptionsEditor, RunOptions},
     saved_sources::SavedSources,
-    script::{is_script, shell, Interpreters, Shell},
+    script::{can_use_sudo, is_script, shell, Interpreters, Shell},
     texts::{t, Problem},
     theme::Theme,
 };
@@ -67,6 +70,7 @@ pub enum Action {
     OpenRoot(Url),
     OpenGithub(Url),
     SearchFurther(Url),
+    ResolveScript(Entry),
     Read(Entry),
     RunSeriesStep(Entry),
 }
@@ -78,7 +82,9 @@ impl Action {
             | Self::OpenRoot(url)
             | Self::OpenGithub(url)
             | Self::SearchFurther(url) => url,
-            Self::Read(entry) | Self::RunSeriesStep(entry) => &entry.url,
+            Self::ResolveScript(entry) | Self::Read(entry) | Self::RunSeriesStep(entry) => {
+                &entry.url
+            }
         }
     }
     fn opens_folder(&self) -> bool {
@@ -92,6 +98,7 @@ impl Action {
 pub enum Fetched {
     Folder(Url, Vec<Entry>),
     Tree(Tree),
+    Script(Entry),
     File(Arc<Code>),
 }
 
@@ -120,6 +127,8 @@ pub struct Sheet {
     pub contents: Contents,
     pub reader: Reader,
     pub options: RunOptions,
+    pub sudo_available: bool,
+    pub elevate: bool,
     /// Opened from the series: it is read there, and run with the others.
     pub in_series: bool,
     /// Whether the description was already part of the page.
@@ -221,6 +230,7 @@ pub struct Run {
     pub code: Arc<Code>,
     pub series: Option<(usize, usize)>,
     pub options: RunOptions,
+    pub elevate: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,6 +442,7 @@ impl App {
                 self.show_folder(url, entries, is_root);
             }
             Ok(Fetched::Tree(tree)) => self.widen_search(action.url(), tree),
+            Ok(Fetched::Script(entry)) => self.read(entry, false),
             Ok(Fetched::File(code)) => match action {
                 Action::RunSeriesStep(entry) => self.start_series_step(entry, code),
                 _ => {
@@ -1156,15 +1167,26 @@ impl App {
             _ => RunOptions::default(),
         };
         self.describe(&entry);
+        let sudo_available = !in_series && shell(&entry).is_some_and(can_use_sudo);
         self.push(Dialog::Script(Sheet {
             entry: entry.clone(),
             contents: Contents::Loading,
             reader: Reader::default(),
             options,
+            sudo_available,
+            elevate: false,
             in_series,
             described: false,
         }));
         self.request(Action::Read(entry));
+    }
+
+    pub fn read_direct(&mut self, entry: Entry) {
+        if github_contents(&entry.url).is_some() {
+            self.request(Action::ResolveScript(entry));
+        } else {
+            self.read(entry, false);
+        }
     }
 
     fn sheet(&mut self) -> Option<&mut Sheet> {
@@ -1242,7 +1264,7 @@ impl App {
 
     /// The script on screen, if it can be run from there.
     pub fn runnable(&self, sheet: &Sheet) -> Option<Arc<Code>> {
-        if sheet.in_series {
+        if sheet.in_series || (sheet.elevate && !sheet.options.environment.is_empty()) {
             return None;
         }
         self.ready_script(sheet).cloned()
@@ -1264,6 +1286,22 @@ impl App {
             overlay.asked = None;
         }
         self.push(Dialog::Options(editor));
+    }
+
+    pub fn toggle_sudo(&mut self) {
+        if let Some(Overlay {
+            dialog: Dialog::Script(sheet),
+            asked,
+            ..
+        }) = self.overlays.last_mut()
+        {
+            if sheet.sudo_available
+                && matches!(&sheet.contents, Contents::Ready(code) if !code.truncated())
+            {
+                sheet.elevate = !sheet.elevate;
+                *asked = None;
+            }
+        }
     }
 
     pub fn apply_options(&mut self) {
@@ -1310,6 +1348,7 @@ impl App {
         };
         let entry = sheet.entry.clone();
         let options = sheet.options.clone();
+        let elevate = sheet.elevate;
         if !self.accept_answer() {
             return;
         }
@@ -1330,6 +1369,7 @@ impl App {
             code,
             series: None,
             options,
+            elevate,
         });
     }
 
@@ -1474,6 +1514,7 @@ impl App {
                 code,
                 series: Some((series.steps.len() + 1, series.entries.len())),
                 options,
+                elevate: false,
             });
         }
     }
@@ -1727,6 +1768,11 @@ fn fetch(repo: &Repository, action: &Action) -> Result<Fetched, FetchError> {
             repo.list(&url).map(|entries| Fetched::Folder(url, entries))
         }
         Action::SearchFurther(url) => repo.tree(url).map(Fetched::Tree),
+        Action::ResolveScript(entry) => {
+            let mut entry = entry.clone();
+            entry.url = repo.resolve_github_url(&entry.url)?;
+            Ok(Fetched::Script(entry))
+        }
         Action::Read(entry) | Action::RunSeriesStep(entry) => repo
             .read(&entry.url)
             .map(|code| Fetched::File(Arc::new(code))),
