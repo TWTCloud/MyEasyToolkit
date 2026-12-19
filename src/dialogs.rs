@@ -567,7 +567,7 @@ fn draw_help(painter: &mut Painter, app: &App, reader: &mut Reader, footer: Foot
     }
     let page = Page {
         title: t.help_title.to_owned(),
-        details: concat!("MyEasyToolkit ", env!("CARGO_PKG_VERSION")).to_owned(),
+        details: format!("MyEasyToolkit {}", crate::VERSION),
         ..Page::default()
     };
     let body = draw_page(painter, app, page, footer, Some(reader));

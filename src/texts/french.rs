@@ -527,7 +527,7 @@ pub static FRENCH: Texts = Texts {
     shift: "Maj",
     usage: "\
 Usage : myeasytoolkit [ADRESSE]
-        myeasytoolkit update [--check]
+        myeasytoolkit update [--check | --channel stable|test | --allow-downgrade X.Y.Z]
         myeasytoolkit run <url>
 
 Trouvez un script Bash ou PowerShell, lisez son code, puis lancez-le.
@@ -559,19 +559,30 @@ Guide : https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/usage.fr.md",
     yes: KeyCode::Char('o'),
 
     update_usage: "\
-Usage : myeasytoolkit update [--check]
+Usage : myeasytoolkit update [--check | --channel stable|test | --allow-downgrade X.Y.Z]
 
-  (sans option)  installe la dernière version publiée, après vérification de sa signature
-  --check        indique si une version plus récente existe, sans rien installer
+  (sans option)            installe une version signée plus récente du canal enregistré
+  --check                  indique si une version plus récente existe, sans l’installer
+  --channel stable|test    enregistre le canal, sans installer de version (stable par défaut)
+  --allow-downgrade X.Y.Z  autorise l’installation de cette version exacte sur le canal stable
 
 Codes de sortie :
-  0    à jour, ou mise à jour installée
+  0    succès, y compris si aucune version plus récente n’existe
   1    échec ; la version en place est conservée
   2    option inconnue
   3    installation gérée par APT : rien n’a été modifié
   100  --check : une version plus récente est disponible",
     update_guide: "Consultez https://github.com/TWTCloud/MyEasyToolkit/blob/main/docs/mise-a-jour.md",
     unknown_option: |option| format!("Option inconnue : {option}"),
+    update_config_missing: "Le dossier de configuration utilisateur est introuvable.",
+    invalid_saved_channel: |file| {
+        format!("Canal de mise à jour invalide dans {file}. Choisissez stable ou test avec myeasytoolkit update --channel.")
+    },
+    update_channel_io: |file, error| format!("Accès au canal de mise à jour dans {file} impossible ({error})."),
+    downgrade_requires_stable: "Choisissez le canal stable avant d’autoriser une rétrogradation.",
+    downgrade_version_changed: |expected, published| {
+        format!("La version autorisée est {expected}. Le canal stable propose {published}.")
+    },
     new_version: |version| format!("Version {version} disponible : myeasytoolkit update"),
     update_available: |published, installed, command| {
         format!("MyEasyToolkit {published} est disponible (version installée : {installed}).\nPour l’installer : {command}")

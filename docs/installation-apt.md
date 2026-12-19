@@ -12,13 +12,25 @@ Une relance peut rétablir la source dédiée et remplacer un trousseau absent, 
 
 APT utilise la source `/etc/apt/sources.list.d/myeasytoolkit.list` et le fichier `/usr/share/keyrings/myeasytoolkit-archive-keyring.gpg`, géré par le paquet `myeasytoolkit-archive-keyring`.
 
+## Choisir la suite test ou revenir à stable
+
+Lorsque le canal test est publié, lancez la commande suivante pour remplacer la suite de la source dédiée. Le lanceur vérifie le trousseau APT de test et l’installe dans `/usr/share/keyrings/myeasytoolkit-test-keyring.gpg`.
+
+```bash
+curl -fsSL https://packages.myeasytoolkit.com/releases/test/install.sh | bash -s -- --channel test
+```
+
+Reprenez le même lanceur avec `--channel stable` pour retrouver la suite stable. Il conserve le paquet déjà installé si sa version est supérieure et rétablit la source stable. APT proposera ensuite ses nouvelles versions. Pour installer volontairement une version stable plus ancienne, trouvez sa version exacte avec `apt-cache policy myeasytoolkit`, puis confirmez l’opération avec `sudo apt-get --allow-downgrades install myeasytoolkit=VERSION`.
+
+**English.** Use the command above to switch this APT source to test with its own keyring. Run it with `--channel stable` to return to the stable source while keeping any newer installed package. To explicitly downgrade, find the exact stable version using `apt-cache policy myeasytoolkit` and confirm `sudo apt-get --allow-downgrades install myeasytoolkit=VERSION`.
+
 ## Réparer une installation
 
 ```bash
 curl -fsSL https://packages.myeasytoolkit.com/repair.sh | bash
 ```
 
-Le lanceur vérifie le dépôt signé, l’état et l’intégrité des deux paquets, puis teste `myeasytoolkit --version` et `myeasytoolkit --help`. Il termine une configuration de paquet interrompue et restaure les fichiers de l’application à partir de la même version si elle est disponible dans le dépôt signé. Il peut actualiser le paquet de clés à la suite d’une rotation. Les données de l’application sont conservées.
+Le lanceur vérifie le dépôt signé, l’état et l’intégrité des paquets, puis teste `myeasytoolkit --version` et `myeasytoolkit --help`. Il termine une configuration de paquet interrompue et restaure les fichiers de l’application à partir de la même version si elle est disponible dans le dépôt signé. Il peut actualiser le paquet de clés stable à la suite d’une rotation. Sur la suite test, utilisez `https://packages.myeasytoolkit.com/releases/test/repair.sh` pour obtenir le lanceur à jour. Les données de l’application sont conservées.
 
 ## Désinstaller et purger
 
@@ -27,5 +39,7 @@ curl -fsSL https://packages.myeasytoolkit.com/uninstall.sh | bash
 ```
 
 Dans un terminal interactif, vérifiez l’aperçu puis tapez `OUI` et `PURGER` (`YES` et `PURGE` si le terminal n’est pas en français). Le lanceur retire les deux paquets, la source et le trousseau dédiés et les résidus qu’il reconnaît, y compris lorsque les paquets ont déjà été retirés. Il conserve les données utilisateur et les fichiers dont il ne peut pas établir l’appartenance. En cas de montage, de lien ou d’usage partagé, il interrompt la purge pour laisser l’administrateur examiner le chemin indiqué.
+
+Sur la suite test, utilisez `https://packages.myeasytoolkit.com/releases/test/uninstall.sh`. Le lanceur à jour sait retirer les deux trousseaux dédiés.
 
 Après une interruption, relancez la même commande. Elle présente les actions restantes et demande à nouveau les deux confirmations. Le journal de reprise se trouve dans `/var/lib/myeasytoolkit-apt-removal.json`.

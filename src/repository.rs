@@ -539,7 +539,7 @@ impl Repository {
         let client = Client::builder()
             .timeout(TIMEOUT)
             .redirect(Policy::none())
-            .user_agent(concat!("MyEasyToolkit/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("MyEasyToolkit/{}", crate::VERSION))
             .build()?;
         Ok(Self {
             client,

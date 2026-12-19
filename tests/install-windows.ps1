@@ -10,16 +10,33 @@ $previousCulture = [Globalization.CultureInfo]::CurrentUICulture
 try {
     $env:LOCALAPPDATA = Join-Path $workDir 'appdata'
     $env:MET_TEST_FIXTURE = Join-Path $workDir 'fixture'
-    New-Item -ItemType Directory $env:MET_TEST_FIXTURE | Out-Null
-    foreach ($architecture in @('amd64', 'arm64')) {
-        $name = "myeasytoolkit-windows-$architecture.exe"
-        $fixtureBinary = Join-Path $env:MET_TEST_FIXTURE $name
-        [IO.File]::WriteAllText($fixtureBinary, "fixture $architecture")
-        (Get-FileHash -Algorithm SHA256 $fixtureBinary).Hash | Set-Content (Join-Path $env:MET_TEST_FIXTURE "$name.sha256")
+    $selection = Join-Path $workDir 'update-channel'
+    foreach ($fixtureChannel in @('latest', 'test')) {
+        $fixtureDirectory = Join-Path $env:MET_TEST_FIXTURE $fixtureChannel
+        New-Item -ItemType Directory -Force $fixtureDirectory | Out-Null
+        foreach ($architecture in @('amd64', 'arm64')) {
+            $name = "myeasytoolkit-windows-$architecture.exe"
+            $fixtureBinary = Join-Path $fixtureDirectory $name
+            [IO.File]::WriteAllText($fixtureBinary, "$fixtureChannel $architecture")
+            (Get-FileHash -Algorithm SHA256 $fixtureBinary).Hash | Set-Content (Join-Path $fixtureDirectory "$name.sha256")
+        }
     }
     function Invoke-WebRequest {
         param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile)
-        Copy-Item (Join-Path $env:MET_TEST_FIXTURE ([IO.Path]::GetFileName($Uri))) $OutFile
+        $asset = $Uri.Replace('https://packages.myeasytoolkit.com/releases/', '')
+        Copy-Item (Join-Path $env:MET_TEST_FIXTURE $asset) $OutFile
+    }
+    function Start-Process {
+        param([string]$FilePath, [string[]]$ArgumentList, [switch]$NoNewWindow, [switch]$Wait, [switch]$PassThru, [string]$RedirectStandardOutput)
+        if ($ArgumentList[0] -eq '--version') {
+            $version = if ((Get-Content -Raw $FilePath) -like 'test *') { '0.1.9-test.123' } else { '0.1.8' }
+            "myeasytoolkit $version" | Set-Content $RedirectStandardOutput
+        } elseif ($ArgumentList.Count -eq 3 -and $ArgumentList[0] -eq 'update' -and $ArgumentList[1] -eq '--channel') {
+            Set-Content -Path $selection -Value $ArgumentList[2]
+        } else {
+            throw 'Unexpected installer subprocess.'
+        }
+        @{ ExitCode = 0 }
     }
     $installer = "$PSScriptRoot/../installers/install.ps1"
     $installed = Join-Path $env:LOCALAPPDATA 'MyEasyToolkit/bin/myeasytoolkit.exe'
@@ -34,13 +51,25 @@ try {
         $env:PROCESSOR_ARCHITEW6432 = $case.Native
         # Match the public irm ... | iex command, without making a network request.
         Get-Content -Raw $installer | Invoke-Expression
-        if ((Get-Content -Raw $installed) -ne "fixture $($case.Expected)") {
+        if ((Get-Content -Raw $installed) -ne "latest $($case.Expected)") {
             throw "Incorrect binary for $($case.Process) / $($case.Native)"
         }
     }
     $env:PROCESSOR_ARCHITECTURE = 'AMD64'
     $env:PROCESSOR_ARCHITEW6432 = $null
-    'wrong checksum' | Set-Content (Join-Path $env:MET_TEST_FIXTURE 'myeasytoolkit-windows-amd64.exe.sha256')
+    if (Test-Path $selection) { throw 'The 0.1.8 installer tried to use update.' }
+    & ([ScriptBlock]::Create((Get-Content -Raw $installer))) -Channel test
+    if ((Get-Content -Raw $installed) -ne 'test amd64' -or (Get-Content $selection) -ne 'test') {
+        throw 'The test channel was not installed or recorded.'
+    }
+    & ([ScriptBlock]::Create((Get-Content -Raw $installer))) -Channel stable
+    if ((Get-Content -Raw $installed) -ne 'test amd64' -or (Get-Content $selection) -ne 'stable') {
+        throw 'Returning to stable must record the preference and preserve the newer binary.'
+    }
+    $rejected = $false
+    try { & $installer -Channel unknown } catch { $rejected = $true }
+    if (!$rejected) { throw 'An unknown channel was accepted.' }
+    'wrong checksum' | Set-Content (Join-Path $env:MET_TEST_FIXTURE 'latest/myeasytoolkit-windows-amd64.exe.sha256')
     $rejected = $false
     try { Get-Content -Raw $installer | Invoke-Expression } catch { $rejected = $true }
     if (!$rejected) { throw 'An invalid checksum was accepted.' }

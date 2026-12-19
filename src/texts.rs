@@ -275,6 +275,11 @@ pub struct Texts {
     pub update_usage: &'static str,
     pub update_guide: &'static str,
     pub unknown_option: fn(&str) -> String,
+    pub update_config_missing: &'static str,
+    pub invalid_saved_channel: fn(&str) -> String,
+    pub update_channel_io: fn(&str, &str) -> String,
+    pub downgrade_requires_stable: &'static str,
+    pub downgrade_version_changed: fn(&Version, &Version) -> String,
     /// In the interface, where it must leave room for the hidden files.
     pub new_version: fn(&Version) -> String,
     pub update_available: fn(&Version, &Version, &str) -> String,
