@@ -6,6 +6,7 @@ use crate::{
     location::location_label,
     mouse::{Target, Zones},
     paint::{key_label, piece, Painter},
+    repository::GITHUB_TOKEN_ENV,
     script::prepare_script,
     texts::{t, Problem, INTERRUPTED},
     theme::Theme,
@@ -480,6 +481,7 @@ fn run_command(run: &Run, command: &Command, theme: Theme) -> io::Result<Outcome
         .map_err(io::Error::other)?;
     let mut builder = CommandBuilder::new(command.get_program());
     builder.args(command.get_args());
+    builder.env_remove(GITHUB_TOKEN_ENV);
     if let Some(dir) = command.get_current_dir() {
         builder.cwd(dir);
     }

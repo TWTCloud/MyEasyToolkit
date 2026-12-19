@@ -1,7 +1,7 @@
 //! `myeasytoolkit update` : met à jour une installation directe après avoir
 //! vérifié la signature de la publication. Voir docs/mise-a-jour.md.
 
-use crate::texts::t;
+use crate::{repository::GITHUB_TOKEN_ENV, texts::t};
 use minisign_verify::{PublicKey, Signature};
 use reqwest::blocking::Client;
 use semver::Version;
@@ -400,7 +400,10 @@ fn stage(mut file: NamedTempFile, binary: &[u8], executable: &Path) -> Result<Te
 }
 
 fn check_starts(staged: &Path, version: &Version) -> Result<(), String> {
-    let output = Command::new(staged).arg("--version").output();
+    let output = Command::new(staged)
+        .arg("--version")
+        .env_remove(GITHUB_TOKEN_ENV)
+        .output();
     let expected = format!("myeasytoolkit {version}");
     if output
         .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == expected)

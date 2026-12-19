@@ -38,7 +38,7 @@ pub static FRENCH: Texts = Texts {
         _ => "Ouvrir un dépôt HTTP",
     },
     address_label: |source| match source {
-        Source::Github => "Adresse du dépôt public",
+        Source::Github => "Adresse du dépôt ou dossier GitHub",
         _ => "Adresse de l’index de fichiers",
     },
     address_example: |source| match source {
@@ -63,7 +63,7 @@ pub static FRENCH: Texts = Texts {
     ),
     not_a_github_repository: Fixed(
         "Cette adresse ne désigne pas un dépôt.",
-        "Gardez seulement https://github.com/propriétaire/dépôt, sans branche ni sous-dossier.",
+        "Utilisez https://github.com/propriétaire/dépôt ou ajoutez /tree/branche/dossier pour ouvrir un dossier précis.",
     ),
 
     login_title: |host| format!("Connexion à {host}"),
@@ -153,8 +153,16 @@ pub static FRENCH: Texts = Texts {
         )
     },
     github_not_found: Fixed(
-        "Ce dépôt ou ce dossier est introuvable sur GitHub.",
-        "Vérifiez l’adresse. Les dépôts privés ne sont pas pris en charge.",
+        "GitHub ne trouve pas ce dépôt, cette branche ou ce chemin.",
+        "Vérifiez l’adresse et les droits de MET_GITHUB_TOKEN si le dépôt est privé.",
+    ),
+    github_token_invalid: Fixed(
+        "La valeur de MET_GITHUB_TOKEN est invalide.",
+        "Renseignez un jeton d’accès GitHub ou laissez la variable vide pour l’accès public.",
+    ),
+    github_token_refused: Fixed(
+        "GitHub a refusé l’accès.",
+        "Vérifiez MET_GITHUB_TOKEN et ses droits sur le dépôt.",
     ),
     github_moved: Fixed(
         "Ce dépôt a été renommé ou déplacé.",
@@ -162,7 +170,7 @@ pub static FRENCH: Texts = Texts {
     ),
     github_rate_limit: |minutes| {
         problem(
-            "GitHub limite les demandes sans compte à 60 par heure.",
+            "La limite de requêtes de l’API GitHub est atteinte.",
             match minutes {
                 Some(minutes) => format!(
                     "Réessayez dans {minutes} minute{}. Les dossiers déjà ouverts restent accessibles.",
@@ -173,7 +181,7 @@ pub static FRENCH: Texts = Texts {
         )
     },
     github_unreadable: Fixed(
-        "La réponse de GitHub n’est pas une liste de fichiers.",
+        "La réponse de GitHub est illisible.",
         "Réessayez. Si l’erreur persiste, consultez www.githubstatus.com.",
     ),
     github_folder_too_large: Fixed(

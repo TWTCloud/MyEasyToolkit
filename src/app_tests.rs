@@ -1026,6 +1026,27 @@ fn current_remote_address_can_be_edited() {
 }
 
 #[test]
+fn parent_navigation_stays_on_the_github_branch_and_escape_stops_at_the_opened_folder() {
+    let branch = "https://github.com/equipe/outils/tree/feature%2Fnet";
+    let root = github_url(branch).unwrap();
+    let opened = github_url(&format!("{branch}/scripts")).unwrap();
+    let descendant = github_url(&format!("{branch}/scripts/daily")).unwrap();
+    let mut screen = Screen::new(120, 34);
+    for url in [&root, &opened, &descendant] {
+        screen.app.listings.insert(url.clone(), Vec::new());
+    }
+    screen.app.request(Action::OpenRoot(opened.clone()));
+    assert_eq!(screen.app.root.as_ref(), Some(&root));
+    screen.app.request(Action::Open(descendant));
+    screen.app.back();
+    assert_eq!(screen.app.current.as_ref(), Some(&opened));
+    screen.app.back();
+    assert_eq!(screen.app.current.as_ref(), Some(&opened));
+    screen.app.parent();
+    assert_eq!(screen.app.current.as_ref(), Some(&root));
+}
+
+#[test]
 fn address_field_and_buttons_are_reachable_with_the_keyboard_and_the_mouse() {
     let mut screen = Screen::new(80, 24);
     screen.app.choose_source(Source::Http);

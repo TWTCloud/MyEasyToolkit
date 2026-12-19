@@ -2,7 +2,7 @@
 
 [English version](README.md)
 
-MyEasyToolkit permet de trouver et de lancer des scripts Bash et PowerShell dans le terminal. Indiquez un dossier local, un index HTTP(S) ou un dépôt GitHub public.
+MyEasyToolkit permet de trouver et de lancer des scripts Bash et PowerShell dans le terminal. Indiquez un dossier local, un index HTTP(S), un dépôt ou un dossier GitHub.
 
 Le site public fournit les instructions d’installation. Les préversions GitHub contiennent les archives de distribution signées destinées à la chaîne de publication.
 
@@ -37,7 +37,9 @@ Avant de remplacer le programme, `myeasytoolkit update` vérifie la signature de
 | Debian et Ubuntu, amd64 / arm64 | [Installation APT signée, réparation et désinstallation](docs/installation-apt.md) |
 | macOS et Windows, amd64 / arm64 | [Instructions par plateforme](https://www.myeasytoolkit.com/fr) |
 
-Bash est nécessaire pour les scripts `.sh` et PowerShell pour les scripts `.ps1`. La navigation sur GitHub utilise la branche par défaut d’un dépôt public et reste soumise aux limites de l’API. Les scripts distants s’exécutent avec les droits de votre compte après confirmation. Relisez les scripts et vérifiez leur provenance avant de les exécuter. Utilisez HTTPS pour les index HTTP protégés.
+L’URL d’un dépôt GitHub ouvre sa branche par défaut. Un lien comme `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` ouvre un dossier sur une branche précise. Définissez `MET_GITHUB_TOKEN` dans l’environnement pour accéder à un dépôt privé ou bénéficier du quota authentifié de l’API GitHub. L’outil garde le jeton en mémoire et l’envoie uniquement à l’API GitHub.
+
+Bash est nécessaire pour les scripts `.sh` et PowerShell pour les scripts `.ps1`. Les scripts distants s’exécutent avec les droits de votre compte après confirmation. Relisez les scripts et vérifiez leur provenance avant de les exécuter. Utilisez HTTPS pour les index HTTP protégés.
 
 Le [guide d’utilisation détaillé](docs/usage.fr.md) couvre la recherche, les raccourcis et l’exécution en série.
 

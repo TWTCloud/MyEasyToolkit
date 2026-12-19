@@ -38,7 +38,7 @@ pub static ENGLISH: Texts = Texts {
         _ => "Open an HTTP repository",
     },
     address_label: |source| match source {
-        Source::Github => "Address of the public repository",
+        Source::Github => "GitHub repository or folder address",
         _ => "Address of the file index",
     },
     address_example: |source| match source {
@@ -63,7 +63,7 @@ pub static ENGLISH: Texts = Texts {
     ),
     not_a_github_repository: Fixed(
         "This address is not a repository.",
-        "Keep only https://github.com/owner/repository, without any branch or subfolder.",
+        "Use https://github.com/owner/repository or add /tree/branch/folder for a specific folder.",
     ),
 
     login_title: |host| format!("Sign in to {host}"),
@@ -153,8 +153,16 @@ pub static ENGLISH: Texts = Texts {
         )
     },
     github_not_found: Fixed(
-        "This repository or folder cannot be found on GitHub.",
-        "Check the address. Private repositories are not supported.",
+        "GitHub could not find this repository, branch or path.",
+        "Check the address and the access granted to MET_GITHUB_TOKEN for a private repository.",
+    ),
+    github_token_invalid: Fixed(
+        "MET_GITHUB_TOKEN contains an invalid value.",
+        "Set the variable to a GitHub access token or leave it empty for public access.",
+    ),
+    github_token_refused: Fixed(
+        "GitHub refused access.",
+        "Check MET_GITHUB_TOKEN and its repository permissions.",
     ),
     github_moved: Fixed(
         "This repository was renamed or moved.",
@@ -162,7 +170,7 @@ pub static ENGLISH: Texts = Texts {
     ),
     github_rate_limit: |minutes| {
         problem(
-            "GitHub limits requests without an account to 60 per hour.",
+            "The GitHub API rate limit has been reached.",
             match minutes {
                 Some(minutes) => format!(
                     "Try again in {minutes} minute{}. Folders already opened stay available.",
@@ -173,7 +181,7 @@ pub static ENGLISH: Texts = Texts {
         )
     },
     github_unreadable: Fixed(
-        "The answer from GitHub is not a list of files.",
+        "The answer from GitHub could not be read.",
         "Try again. If it keeps failing, see www.githubstatus.com.",
     ),
     github_folder_too_large: Fixed(

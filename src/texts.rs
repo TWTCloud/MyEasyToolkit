@@ -116,6 +116,8 @@ pub struct Texts {
     pub http_status: fn(u16, &str) -> Problem,
     pub too_large: fn(u64) -> Problem,
     pub github_not_found: Fixed,
+    pub github_token_invalid: Fixed,
+    pub github_token_refused: Fixed,
     pub github_moved: Fixed,
     pub github_rate_limit: fn(Option<u64>) -> Problem,
     pub github_unreadable: Fixed,

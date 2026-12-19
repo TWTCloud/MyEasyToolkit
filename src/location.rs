@@ -1,4 +1,4 @@
-use crate::repository::is_github_api;
+use crate::repository::{github_contents, github_ref};
 use url::Url;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +13,7 @@ pub const SOURCES: [Source; 3] = [Source::Local, Source::Http, Source::Github];
 pub fn source_for(url: &Url) -> Source {
     if url.scheme() == "file" {
         Source::Local
-    } else if is_github_api(url) {
+    } else if github_contents(url).is_some() {
         Source::Github
     } else {
         Source::Http
@@ -26,18 +26,35 @@ pub fn location_label(url: &Url) -> String {
             .to_file_path()
             .map_or_else(|_| url.to_string(), |p| p.display().to_string());
     }
-    if is_github_api(url) {
-        let parts: Vec<_> = url
-            .path()
-            .trim_start_matches("/repos/")
-            .splitn(3, '/')
-            .collect();
-        if parts.len() == 3 {
-            let tail = parts[2].strip_prefix("contents/").unwrap_or("");
-            return format!("https://github.com/{}/{}/{}", parts[0], parts[1], tail);
+    if let Some((owner, repo, tail)) = github_contents(url) {
+        let root = format!("https://github.com/{owner}/{repo}/");
+        let reference = github_ref(url);
+        if reference.is_none() && tail.is_empty() {
+            return root;
         }
+        let kind = if url.path().ends_with('/') {
+            "tree"
+        } else {
+            "blob"
+        };
+        let mut page = Url::parse(&root).expect("GitHub Contents URL has an owner and repository");
+        page.path_segments_mut()
+            .expect("GitHub page URL")
+            .pop_if_empty()
+            .push(kind)
+            .push(reference.as_deref().unwrap_or("HEAD"));
+        page.set_path(&format!("{}/{}", page.path(), tail));
+        return page.to_string();
     }
     url.to_string()
+}
+
+pub fn is_within(url: &Url, root: &Url) -> bool {
+    url.scheme() == root.scheme()
+        && url.host_str() == root.host_str()
+        && url.port() == root.port()
+        && url.query() == root.query()
+        && url.path().starts_with(root.path())
 }
 
 pub fn decode_segment(segment: &str) -> String {
@@ -65,11 +82,8 @@ pub fn decode_segment(segment: &str) -> String {
 pub fn short_label(url: &Url) -> String {
     let path = url.path().trim_end_matches('/');
     let name = decode_segment(path.rsplit('/').next().unwrap_or(""));
-    if is_github_api(url) && path.ends_with("/contents") {
-        return location_label(url)
-            .trim_start_matches("https://github.com/")
-            .trim_end_matches('/')
-            .to_owned();
+    if let Some((owner, repo, "")) = github_contents(url) {
+        return format!("{owner}/{repo}");
     }
     if name.is_empty() {
         return url.host_str().unwrap_or("/").to_owned();
@@ -114,12 +128,16 @@ pub fn crumbs(root: &Url, current: &Url, home: Option<&std::path::Path>) -> Vec<
             .to_owned(),
         url: root.clone(),
     });
+    if !is_within(current, root) {
+        return crumbs;
+    }
     let mut url = root.clone();
-    let tail = current.path().strip_prefix(root.path()).unwrap_or("");
+    let tail = &current.path()[root.path().len()..];
     for segment in tail.split('/').filter(|segment| !segment.is_empty()) {
-        let Ok(next) = url.join(&format!("./{segment}/")) else {
+        let Ok(mut next) = url.join(&format!("./{segment}/")) else {
             break;
         };
+        next.set_query(root.query());
         url = next;
         crumbs.push(Crumb {
             label: decode_segment(segment),
@@ -156,6 +174,40 @@ mod tests {
         assert_eq!(path[2].url, current);
         assert_eq!(short_label(&root), "community-scripts/ProxmoxVE");
         assert_eq!(short_label(&current), "mes outils");
+    }
+
+    #[test]
+    fn github_paths_keep_the_branch_in_crumbs_and_public_addresses() {
+        let root = github_url("https://github.com/equipe/outils/tree/feature%2Fnet").unwrap();
+        let folder =
+            github_url("https://github.com/equipe/outils/tree/feature%2Fnet/a/mes%20outils")
+                .unwrap();
+        let path = crumbs(&root, &folder, None);
+        assert_eq!(
+            labels(&path),
+            [
+                "github.com/equipe/outils/tree/feature%2Fnet",
+                "a",
+                "mes outils"
+            ]
+        );
+        assert!(path.iter().all(|crumb| crumb.url.query() == root.query()));
+        assert_eq!(path[2].url, folder);
+        assert_eq!(github_url(&location_label(&folder)).unwrap(), folder);
+        let mut file = folder.clone();
+        file.path_segments_mut()
+            .unwrap()
+            .pop_if_empty()
+            .push("a#b.sh");
+        assert_eq!(
+            location_label(&file),
+            "https://github.com/equipe/outils/blob/feature%2Fnet/a/mes%20outils/a%23b.sh"
+        );
+        let default = github_url("https://github.com/equipe/outils").unwrap();
+        assert_eq!(
+            location_label(&default.join("a/").unwrap()),
+            "https://github.com/equipe/outils/tree/HEAD/a/"
+        );
     }
 
     #[cfg(unix)]
