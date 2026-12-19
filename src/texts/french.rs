@@ -33,6 +33,13 @@ pub static FRENCH: Texts = Texts {
         Source::Http => "HTTP",
         Source::Github => "GitHub",
     },
+    saved_sources_title: "Favoris et sources récentes",
+    saved_sources_empty: "Aucune source mémorisée.",
+    saved_sources_in_memory: "Les sources restent en mémoire pendant cette session.",
+    saved_sources_read_failed: "Impossible de lire les sources mémorisées.",
+    saved_sources_write_failed: "Impossible d’enregistrer les sources.",
+    favorite_current: "Ajouter ce dossier",
+    remove_favorite: "Retirer le favori",
     address_title: |source| match source {
         Source::Github => "Ouvrir un dépôt GitHub",
         _ => "Ouvrir un dépôt HTTP",
@@ -402,6 +409,7 @@ pub static FRENCH: Texts = Texts {
         Topic::Filter => "Tout voir, ou seulement les scripts compatibles",
         Topic::Refresh => "Actualiser le dossier",
         Topic::Sources => "Ouvrir une source : local, HTTP ou GitHub",
+        Topic::SavedSources => "Ouvrir les favoris et les sources récentes",
         Topic::Address => "Modifier l’adresse du dépôt",
         Topic::Toggle => "Cocher le script : le numéro donne l’ordre d’exécution",
         Topic::Run => "Lancer les scripts cochés, sinon le script surligné",
@@ -432,6 +440,7 @@ pub static FRENCH: Texts = Texts {
         Command::Quit => "Quitter",
         Command::Back => "Annuler",
         Command::Address => "Adresse",
+        Command::SavedSources => "Favoris",
         Command::Filter => "Filtre",
         Command::Glyphs => "Symboles",
         _ => "",
@@ -465,7 +474,7 @@ Usage : myeasytoolkit [ADRESSE]
 Trouvez un script Bash ou PowerShell, lisez son code, puis lancez-le.
 
 Exemples
-  myeasytoolkit                                   le dossier courant
+  myeasytoolkit                                   la dernière source ou le dossier courant
   myeasytoolkit https://github.com/community-scripts/ProxmoxVE
   myeasytoolkit https://scripts.exemple.fr/outils/
 

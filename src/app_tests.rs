@@ -6,6 +6,7 @@ use crate::{
     location::{location_label, Source, SOURCES},
     mouse::Target,
     repository::{github_url, Entry, Tree},
+    saved_sources::SavedSources,
     script::{Interpreters, Shell},
     session::draw_app,
     texts::{t, Problem, ENGLISH, SPOKEN},
@@ -277,7 +278,7 @@ fn zones_are_reached_with_tab_and_their_items_with_arrows() {
     screen.press(&[Tab]);
     assert_eq!(screen.app.focus, Focus::Sources);
     assert_eq!(screen.app.focus_index, 0);
-    screen.press(&[Right, Right, Right]);
+    screen.press(&[Right, Right]);
     assert_eq!(screen.app.focus_index, 2);
     assert_eq!(screen.app.current, original);
     assert!(screen.dialog().is_none());
@@ -291,6 +292,11 @@ fn zones_are_reached_with_tab_and_their_items_with_arrows() {
     assert_eq!(screen.app.focus, Focus::Search);
     screen.press(&[Tab]);
     assert_eq!(screen.app.focus, Focus::List);
+    screen.press(&[Tab, Tab, Right, Right, Right, Right]);
+    assert_eq!(screen.app.focus_index, 3);
+    screen.press(&[Enter]);
+    assert!(matches!(screen.dialog(), Some(Dialog::SavedSources { .. })));
+    screen.press(&[Esc]);
     screen.press(&[BackTab, BackTab, BackTab, Down]);
     assert_eq!(screen.app.focus, Focus::List);
     assert_eq!(screen.app.current, original);
@@ -798,6 +804,9 @@ fn sources_and_essential_actions_stay_clickable_at_each_width() {
             }
         }
         let mut screen = Screen::open(folder.path(), width, 24);
+        screen.click(Target::SavedSources);
+        assert!(matches!(screen.dialog(), Some(Dialog::SavedSources { .. })));
+        screen.press(&[Esc]);
         screen.click(Target::Command(Command::Open));
         assert!(matches!(screen.dialog(), Some(Dialog::Script(_))));
         screen.press(&[Esc]);
@@ -884,7 +893,7 @@ fn every_screen_fits_the_smallest_terminals() {
     ] {
         let mut screen = Screen::open(folder.path(), width, height);
         screen.press(&[Down, Char(' ')]);
-        for opening in ['x', '?', '2', 'q', '/'] {
+        for opening in ['x', '?', '2', 'q', '/', 'f'] {
             screen.press(&[Char(opening)]);
             screen.text();
             screen.press(&[Esc]);
@@ -1000,6 +1009,102 @@ fn the_list_cannot_be_clicked_through_a_dialog() {
 }
 
 // ---- Addresses and network --------------------------------------------------------------------
+
+#[test]
+fn saved_sources_can_be_reopened_and_edited_with_keys_and_clicks() {
+    let profile = tempfile::tempdir().unwrap();
+    let config = profile.path().join("config");
+    let first = folder(&[("favorite/", "")]);
+    let second = folder(&[("current.sh", "echo ok")]);
+    let first_url = Url::from_directory_path(first.path()).unwrap();
+    let favorite = first_url.join("favorite/").unwrap();
+    let second_url = Url::from_directory_path(second.path()).unwrap();
+
+    let mut screen = Screen::new(40, 12);
+    screen.app.saved_sources = SavedSources::load(config.clone()).unwrap();
+    screen.app.request(Action::OpenRoot(first_url.clone()));
+    screen.app.request(Action::Open(favorite.clone()));
+    assert_eq!(screen.app.saved_sources.recent(), [first_url]);
+    screen.press(&[Char('f'), Char('a'), Esc]);
+    screen.app.request(Action::OpenRoot(second_url.clone()));
+    drop(screen);
+
+    let mut restarted = Screen::new(40, 12);
+    restarted.app.saved_sources = SavedSources::load(config.clone()).unwrap();
+    restarted.app.start(None);
+    assert_eq!(restarted.app.current.as_ref(), Some(&second_url));
+    restarted.click(Target::SavedSources);
+    assert!(restarted.text().contains("Favoris et sources récentes"));
+    restarted.click(Target::DialogRow(0));
+    assert_eq!(restarted.app.current.as_ref(), Some(&favorite));
+    assert!(restarted.dialog().is_none());
+    assert!(restarted.app.next_run().is_none());
+
+    restarted.press(&[Char('f')]);
+    restarted.click(Target::Button(2));
+    let saved = SavedSources::load(config).unwrap();
+    assert_eq!(saved.rows().next(), Some((false, &favorite)));
+    assert!(saved.recent().contains(&second_url));
+    restarted.press(&[Down, Enter]);
+    assert_eq!(restarted.app.current.as_ref(), Some(&second_url));
+}
+
+#[test]
+fn a_saved_github_subfolder_reopens_with_its_branch_after_restart() {
+    let profile = tempfile::tempdir().unwrap();
+    let config = profile.path().join("config");
+    let page = "https://github.com/equipe/outils/tree/feature%2Fnetwork/infra/tools/";
+    let folder = github_url(page).unwrap();
+    let mut screen = Screen::new(80, 24);
+    screen.app.saved_sources = SavedSources::load(config.clone()).unwrap();
+    screen.app.listings.insert(folder.clone(), Vec::new());
+    screen.app.request(Action::OpenRoot(folder.clone()));
+    screen.press(&[Char('f'), Char('a')]);
+
+    let saved = SavedSources::load(config).unwrap();
+    assert_eq!(saved.rows().next(), Some((true, &folder)));
+    let mut restarted = Screen::new(80, 24);
+    restarted.app.saved_sources = saved;
+    restarted.app.listings.insert(folder.clone(), Vec::new());
+    restarted.app.start(None);
+    assert!(restarted.app.loading.is_none());
+    assert_eq!(restarted.app.current.as_ref(), Some(&folder));
+    restarted.press(&[Char('3')]);
+    assert_eq!(restarted.address().input.text, page);
+}
+
+#[test]
+fn the_explicit_address_has_priority_and_a_failed_open_is_not_recorded() {
+    let profile = tempfile::tempdir().unwrap();
+    let first = Url::from_directory_path(profile.path()).unwrap();
+    let config = profile.path().join("config");
+    let mut saved = SavedSources::load(config.clone()).unwrap();
+    saved.visit(&first).unwrap();
+    let (address, server) = serve(vec![(404, ""), (200, "<html></html>")]);
+
+    let mut screen = Screen::new(80, 24);
+    screen.app.saved_sources = saved;
+    screen.app.start(Some(&format!("{address}missing/")));
+    screen.loaded();
+    assert!(screen.app.current.is_none());
+    assert_eq!(
+        screen.app.saved_sources.recent(),
+        std::slice::from_ref(&first)
+    );
+    assert!(screen.address().problem.is_some());
+
+    let mut again = Screen::new(80, 24);
+    again.app.saved_sources = SavedSources::load(config.clone()).unwrap();
+    again.app.start(Some(&address));
+    again.loaded();
+    let remote = Url::parse(&address).unwrap();
+    assert_eq!(again.app.current.as_ref(), Some(&remote));
+    assert_eq!(
+        SavedSources::load(config).unwrap().recent(),
+        [remote, first]
+    );
+    assert_eq!(server.join().unwrap().len(), 2);
+}
 
 #[test]
 fn current_remote_address_can_be_edited() {

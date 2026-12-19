@@ -19,6 +19,8 @@ myeasytoolkit https://github.com/community-scripts/ProxmoxVE
 
 Use the arrow keys to navigate, `/` to search, Space to select several scripts, and `q` to quit; `?` shows the help. Mouse support depends on the terminal. The built-in console shows script output and accepts input.
 
+Press `f` for favorites and recent sources. Starting without an address reopens your latest source when available. [Saved sources in the usage guide](docs/usage.en.md#saved-sources)
+
 ![MyEasyToolkit showing the scripts of a folder, two of them checked, and the code of the highlighted one](docs/images/myeasytoolkit-terminal.png)
 
 ## Update

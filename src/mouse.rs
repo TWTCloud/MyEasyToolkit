@@ -13,6 +13,7 @@ const WHEEL_ROWS: isize = 3;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Source(Source),
+    SavedSources,
     Crumb(Url),
     Search,
     Row(usize),
@@ -35,6 +36,7 @@ impl Target {
         matches!(
             self,
             Self::Source(_)
+                | Self::SavedSources
                 | Self::Crumb(_)
                 | Self::Command(_)
                 | Self::Key(_)
@@ -110,6 +112,7 @@ impl App {
                 Dialog::Script(Sheet { reader, .. })
                 | Dialog::Output { reader, .. }
                 | Dialog::Help(reader) => reader.scroll_by(delta),
+                Dialog::SavedSources { .. } => self.move_saved_cursor(delta),
                 Dialog::Series { cursor } => {
                     *cursor = cursor
                         .saturating_add_signed(delta)
@@ -141,6 +144,10 @@ impl App {
             Target::Source(source) => {
                 self.focus(Focus::List);
                 self.choose_source(source);
+            }
+            Target::SavedSources => {
+                self.focus(Focus::List);
+                self.command(Command::SavedSources);
             }
             Target::Crumb(url) => self.request(Action::Open(url)),
             Target::Search => {
@@ -186,8 +193,9 @@ impl App {
                     return;
                 };
                 overlay.button = None;
-                if let Dialog::Series { cursor } | Dialog::Report(Report { cursor, .. }) =
-                    &mut overlay.dialog
+                if let Dialog::SavedSources { cursor }
+                | Dialog::Series { cursor }
+                | Dialog::Report(Report { cursor, .. }) = &mut overlay.dialog
                 {
                     if std::mem::replace(cursor, row) == row {
                         self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

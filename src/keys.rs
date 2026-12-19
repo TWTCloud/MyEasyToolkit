@@ -27,6 +27,7 @@ pub enum Command {
     Refresh,
     Address,
     Source(Source),
+    SavedSources,
     Glyphs,
     Help,
     Quit,
@@ -57,6 +58,7 @@ pub const BINDINGS: &[(Command, &[KeyCode])] = &[
     (Command::Source(Source::Local), &[char('1')]),
     (Command::Source(Source::Http), &[char('2')]),
     (Command::Source(Source::Github), &[char('3')]),
+    (Command::SavedSources, &[char('f')]),
     (Command::Glyphs, &[char('i')]),
     (Command::Help, &[char('?')]),
     (Command::Quit, &[char('q')]),
@@ -89,6 +91,7 @@ pub enum Topic {
     Filter,
     Refresh,
     Sources,
+    SavedSources,
     Address,
     Toggle,
     Run,
@@ -122,6 +125,8 @@ pub const STOP_ON_ERROR: KeyCode = char('e');
 pub const RETRY: KeyCode = char('r');
 pub const RERUN: KeyCode = char('r');
 pub const SAVE: KeyCode = char('s');
+const ADD_FAVORITE: KeyCode = char('a');
+const REMOVE_FAVORITE: KeyCode = char('d');
 
 pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
     (
@@ -146,6 +151,7 @@ pub const HELP: &[(Section, &[(Topic, Keys)])] = &[
                     Command::Source(Source::Github),
                 ]),
             ),
+            (Topic::SavedSources, Keys::Of(&[Command::SavedSources])),
             (Topic::Address, Keys::Of(&[Command::Address])),
         ],
     ),
@@ -287,6 +293,23 @@ pub fn buttons(app: &App, dialog: &Dialog) -> Vec<Button> {
     let cancel = Button::new(KeyCode::Esc, t.cancel);
     let waiting = app.loading.is_some();
     match dialog {
+        Dialog::SavedSources { cursor } => {
+            let mut buttons = vec![back];
+            if let Some((favorite, _)) = app.saved_sources.rows().nth(*cursor) {
+                buttons.push(Button::new(KeyCode::Enter, t.open));
+                if favorite {
+                    buttons.push(Button::new(REMOVE_FAVORITE, t.remove_favorite));
+                }
+            }
+            if app
+                .current
+                .as_ref()
+                .is_some_and(|url| app.saved_sources.can_favorite(url))
+            {
+                buttons.push(Button::new(ADD_FAVORITE, t.favorite_current));
+            }
+            buttons
+        }
         Dialog::Address { .. } if waiting => vec![cancel],
         Dialog::Address { .. } => vec![cancel, Button::new(KeyCode::Enter, t.open)],
         Dialog::Username { .. } => vec![cancel, Button::new(KeyCode::Enter, t.next)],
@@ -425,6 +448,7 @@ impl App {
                 Some(source) => self.choose_source(source),
             },
             Command::Source(source) => self.choose_source(source),
+            Command::SavedSources => self.push(Dialog::SavedSources { cursor: 0 }),
             Command::Glyphs => self.theme.next_glyphs(),
             Command::Help => self.push(Dialog::Help(Default::default())),
             Command::Quit => self.ask_to_quit(),
@@ -450,7 +474,7 @@ impl App {
     /// Number of items the arrows reach in the focused zone.
     fn zone_length(&self) -> usize {
         match self.focus {
-            Focus::Sources => SOURCES.len(),
+            Focus::Sources => SOURCES.len() + 1,
             Focus::Path => self.crumbs().len().max(1),
             Focus::Actions => self.zones.actions().len().max(1),
             Focus::List | Focus::Search => 1,
@@ -460,9 +484,12 @@ impl App {
     fn activate_zone(&mut self) {
         match self.focus {
             Focus::Sources => {
-                let source = SOURCES[self.focus_index.min(SOURCES.len() - 1)];
+                let source = SOURCES.get(self.focus_index);
                 self.focus(Focus::List);
-                self.choose_source(source);
+                match source {
+                    Some(source) => self.choose_source(*source),
+                    None => self.command(Command::SavedSources),
+                }
             }
             Focus::Path => {
                 let crumbs = self.crumbs();
@@ -566,7 +593,10 @@ impl App {
             overlay.dialog,
             Dialog::Address { .. } | Dialog::Username { .. } | Dialog::Password { .. }
         );
-        let has_list = matches!(overlay.dialog, Dialog::Series { .. } | Dialog::Report(_));
+        let has_list = matches!(
+            overlay.dialog,
+            Dialog::SavedSources { .. } | Dialog::Series { .. } | Dialog::Report(_)
+        );
         match key.code {
             KeyCode::Tab => {
                 overlay.button = match overlay.button {
@@ -630,6 +660,21 @@ impl App {
             return;
         };
         match (&mut overlay.dialog, code) {
+            (Dialog::SavedSources { .. }, KeyCode::Up) => self.move_saved_cursor(-1),
+            (Dialog::SavedSources { .. }, KeyCode::Down) => self.move_saved_cursor(1),
+            (Dialog::SavedSources { .. }, KeyCode::PageUp) => self.move_saved_cursor(-10),
+            (Dialog::SavedSources { .. }, KeyCode::PageDown) => self.move_saved_cursor(10),
+            (Dialog::SavedSources { .. }, KeyCode::Home) => self.move_saved_cursor(isize::MIN),
+            (Dialog::SavedSources { .. }, KeyCode::End) => self.move_saved_cursor(isize::MAX),
+            (Dialog::SavedSources { cursor }, KeyCode::Enter) => {
+                let index = *cursor;
+                self.open_saved_source(index);
+            }
+            (Dialog::SavedSources { .. }, ADD_FAVORITE) => self.add_current_favorite(),
+            (Dialog::SavedSources { cursor }, REMOVE_FAVORITE) => {
+                let index = *cursor;
+                self.remove_favorite(index);
+            }
             (Dialog::Address { .. }, KeyCode::Esc) => self.close_address(),
             (Dialog::Address { .. }, KeyCode::Enter) => self.submit_address(),
             (Dialog::Username { .. } | Dialog::Password { .. }, KeyCode::Esc) => {
@@ -702,6 +747,7 @@ impl App {
             (Dialog::Help(_), KeyCode::Char('?' | 'q'))
             | (
                 Dialog::Script(_)
+                | Dialog::SavedSources { .. }
                 | Dialog::Series { .. }
                 | Dialog::Report(_)
                 | Dialog::Output { .. }

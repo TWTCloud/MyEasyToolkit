@@ -7,6 +7,7 @@ use crate::{
     location::{is_within, location_label, short_label, source_for, Source},
     mouse::Zones,
     repository::{github_root, github_url, normalize_url, Entry, FetchError, Repository, Tree},
+    saved_sources::SavedSources,
     script::{is_script, shell, Interpreters, Shell},
     texts::{t, Problem},
     theme::Theme,
@@ -128,6 +129,9 @@ pub struct Report {
 }
 
 pub enum Dialog {
+    SavedSources {
+        cursor: usize,
+    },
     Address {
         source: Source,
         form: Form,
@@ -261,7 +265,8 @@ pub struct App {
     codes: HashMap<Url, Arc<Code>>,
     /// Each script as it was last shown for reading: a series runs nothing else.
     last_read: HashMap<Url, Arc<Code>>,
-    last_addresses: HashMap<&'static str, String>,
+    last_addresses: HashMap<Source, String>,
+    pub saved_sources: SavedSources,
     descriptions: HashMap<Url, Result<String, String>>,
     loader: description::Loader,
     description_generation: u64,
@@ -314,6 +319,7 @@ impl App {
             codes: HashMap::new(),
             last_read: HashMap::new(),
             last_addresses: HashMap::new(),
+            saved_sources: SavedSources::default(),
             descriptions: HashMap::new(),
             loader: description::Loader::new(),
             description_generation: 0,
@@ -467,7 +473,7 @@ impl App {
             self.listings.insert(url.clone(), entries.clone());
         }
         let source = source_for(&url);
-        if is_root {
+        let saved = if is_root {
             self.opened = Some(url.clone());
             self.root = Some(
                 local_root(&url)
@@ -476,9 +482,12 @@ impl App {
             );
             if source != Source::Local {
                 let address = location_label(&url);
-                self.last_addresses.insert((t().source)(source), address);
+                self.last_addresses.insert(source, address);
             }
-        }
+            self.saved_sources.visit(&url)
+        } else {
+            Ok(())
+        };
         let previous = self.current.replace(url.clone());
         let highlighted = self.highlighted().map(|entry| entry.url.clone());
         self.wide = None;
@@ -489,6 +498,9 @@ impl App {
         self.query.clear();
         self.focus(Focus::List);
         self.notice = None;
+        if saved.is_err() {
+            self.say(Tone::Failure, t().saved_sources_write_failed);
+        }
         self.offset = 0;
         self.cursor = 0;
         // Refreshing keeps the place; going up highlights the folder just left.
@@ -808,8 +820,15 @@ impl App {
             Some(url) if source_for(url) == source => location_label(url),
             _ => self
                 .last_addresses
-                .get((t().source)(source))
+                .get(&source)
                 .cloned()
+                .or_else(|| {
+                    self.saved_sources
+                        .recent()
+                        .iter()
+                        .find(|url| source_for(url) == source)
+                        .map(location_label)
+                })
                 .unwrap_or_else(|| address_prefix(source).to_owned()),
         };
         self.edit_address(source, &address);
@@ -821,9 +840,12 @@ impl App {
         self.push(Dialog::Address { source, form });
     }
 
-    /// Open the address given on the command line, or the current folder.
+    /// An explicit address takes priority over the last successful source.
     pub fn start(&mut self, address: Option<&str>) {
         let Some(address) = address else {
+            if let Some(url) = self.saved_sources.recent().first().cloned() {
+                return self.request(Action::OpenRoot(url));
+            }
             return self.choose_source(Source::Local);
         };
         let source = if is_github_page(address) {
@@ -833,6 +855,60 @@ impl App {
         };
         self.edit_address(source, address);
         self.submit_address();
+    }
+
+    pub fn open_saved_source(&mut self, index: usize) {
+        let url = self
+            .saved_sources
+            .rows()
+            .nth(index)
+            .map(|(_, url)| url.clone());
+        if let Some(url) = url {
+            self.overlays.pop();
+            self.request(Action::OpenRoot(url));
+        }
+    }
+
+    pub fn add_current_favorite(&mut self) {
+        if let Some(url) = self
+            .current
+            .as_ref()
+            .filter(|url| self.saved_sources.can_favorite(url))
+        {
+            match self.saved_sources.add_favorite(url) {
+                Ok(()) => self.move_saved_cursor(isize::MIN),
+                Err(_) => self.say(Tone::Failure, t().saved_sources_write_failed),
+            }
+        }
+    }
+
+    pub fn remove_favorite(&mut self, index: usize) {
+        let url = self
+            .saved_sources
+            .rows()
+            .nth(index)
+            .filter(|(favorite, _)| *favorite)
+            .map(|(_, url)| url.clone());
+        if let Some(url) = url {
+            match self.saved_sources.remove_favorite(&url) {
+                Ok(()) => self.move_saved_cursor(0),
+                Err(_) => self.say(Tone::Failure, t().saved_sources_write_failed),
+            }
+        }
+    }
+
+    pub fn move_saved_cursor(&mut self, step: isize) {
+        if let Some(Overlay {
+            dialog: Dialog::SavedSources { cursor },
+            button,
+            ..
+        }) = self.overlays.last_mut()
+        {
+            *cursor = cursor
+                .saturating_add_signed(step)
+                .min(self.saved_sources.rows().count().saturating_sub(1));
+            *button = None;
+        }
     }
 
     pub fn submit_address(&mut self) {
@@ -1410,6 +1486,7 @@ impl App {
         // Running or leaving is never the default answer: Enter alone goes back.
         let button = match &dialog {
             Dialog::Address { .. }
+            | Dialog::SavedSources { .. }
             | Dialog::Username { .. }
             | Dialog::Password { .. }
             | Dialog::Series { .. }
