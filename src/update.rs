@@ -441,6 +441,9 @@ fn download(
     if !response.status().is_success() {
         return Err((t().not_on_server)(file, response.status().as_u16()));
     }
+    if response.content_length().is_some_and(|size| size > limit) {
+        return Err((t().not_as_signed)(file));
+    }
     let mut content = Vec::new();
     response
         .take(limit + 1)
