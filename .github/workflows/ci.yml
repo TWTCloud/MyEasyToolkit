@@ -182,6 +182,7 @@ jobs:
       - run: bash tests/sign-updates.sh
 
   distribution-build:
+    needs: [test, apt-compatibility, rpm-compatibility, shell, update-signing, distribution-preview]
     if: >-
       github.repository == 'TWTCloud/MyEasyToolkit' && github.event_name == 'push' &&
       github.ref == 'refs/heads/main' && vars.PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED == 'true'
