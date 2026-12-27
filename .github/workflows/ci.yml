@@ -215,3 +215,15 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y apt-utils gpgv minisign
           bash tests/distribution-preview.sh
+
+  ci-complete:
+    # Seul contrôle à exiger sur main : il résume toutes les tâches ci-dessus.
+    name: CI complete
+    needs: [test, apt-compatibility, rpm-fixtures, rpm-compatibility, shell, update-signing, distribution-preview, distribution-build]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Refuse a failed or cancelled job
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
