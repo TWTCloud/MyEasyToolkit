@@ -36,6 +36,42 @@ gh secret set UPDATE_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit < acti
 gh secret set UPDATE_SIGNING_PASSWORD --env prod --repo TWTCloud/MyEasyToolkit
 ```
 
+### Créer la clé du canal test
+
+À faire une fois, à la main, sur une machine de confiance. La clé principale certifie et reste hors ligne. La CI reçoit seulement la sous-clé qui signe. Les commandes demandent la phrase secrète quand il le faut : la même pour la clé et la sous-clé.
+
+Préparez un dossier à part, sans toucher à votre trousseau habituel :
+
+```bash
+mkdir -m 700 -p "$HOME/Cles-MyEasyToolkit/gpg"
+cd "$HOME/Cles-MyEasyToolkit"
+export GNUPGHOME="$PWD/gpg" GPG_TTY="$(tty)"
+```
+
+Créez la clé principale, puis la sous-clé de signature. Elle expire en même temps que celle du canal stable :
+
+```bash
+gpg --quick-generate-key 'MyEasyToolkit Test Signing <security@myeasytoolkit.com>' rsa4096 cert never
+empreinte="$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+gpg --quick-add-key "$empreinte" rsa4096 sign 2028-11-20
+```
+
+Exportez la sauvegarde complète, puis la sous-clé seule :
+
+```bash
+gpg --armor --export-secret-keys "$empreinte" > apt-test-principale.asc
+gpg --armor --export-secret-subkeys "$empreinte" > apt-test-signature.asc
+```
+
+Enregistrez la sous-clé dans `prod` :
+
+```bash
+gh secret set APT_TEST_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit < apt-test-signature.asc
+gh secret set APT_TEST_SIGNING_PASSPHRASE --env prod --repo TWTCloud/MyEasyToolkit
+```
+
+Ajoutez l’empreinte affichée par `echo "$empreinte"` à `packaging/test-archive-fingerprint.txt` : elle est publique. Copiez ensuite le dossier hors ligne, puis effacez-le de la machine.
+
 Ne jamais committer de clé privée ou de phrase secrète. L’installateur shell publié incorpore la somme SHA-256 du trousseau public d’amorçage. Un changement de clé de signature des installations existantes suit la procédure de rotation. Les URL de publication sont servies par le Worker du dépôt `TWTCloud/MyEasyToolkit.com` (dépôt de distribution à accès restreint).
 
 Le workflow manuel « Verify distribution signing key » vérifie sur `main` les deux secrets de signature, l'absence de clé principale privée, leur correspondance avec le trousseau public et l'accès du jeton au workflow du site, sans créer de version ni déployer de site. La lecture du workflow ne prouve pas que le jeton pourra le déclencher ; ce droit doit aussi être vérifié lors de la réception du parcours de publication.
