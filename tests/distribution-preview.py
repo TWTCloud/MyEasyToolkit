@@ -48,6 +48,11 @@ for stage, version, debian_version in ((daily, '9.8.8-test.3', '9.8.8~test.3'), 
     verify_update(stage, version)
     verify_apt(stage, 'test', test_key, debian_version)
 verify_apt(candidate, 'stable', stable_key, '9.8.7')
+for suite, other_key in (('stable', test_key), ('test', stable_key)):
+    result = subprocess.run(['gpgv', '--keyring', str(candidate / 'apt' / other_key),
+                             str(candidate / 'apt/dists' / suite / 'InRelease')],
+                            capture_output=True)
+    assert result.returncode != 0, f'{suite} accepted the other channel’s signature key'
 assert not (daily / 'apt/dists/stable').exists()
 
 site = work / 'site'

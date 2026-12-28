@@ -67,13 +67,16 @@ test_subkey="$(load_key "$test_fingerprint" "$APT_TEST_SIGNING_KEY" "$APT_TEST_S
 [[ "$test_subkey" =~ ^[A-F0-9]{40}$ ]] || { echo 'Une seule sous-clé de signature APT test est requise.' >&2; exit 1; }
 MET_APT_SUITE=test MET_APT_SIGNING_SUBKEY="$test_subkey" \
   bash packaging/build-apt-repository.sh "$artifacts" "$scratch/test-apt" "$test_fingerprint"
+if [[ -n "${MET_EXPECTED_APT_TEST_KEYRING:-}" ]]; then
+  cmp "$MET_EXPECTED_APT_TEST_KEYRING" "$scratch/test-apt/myeasytoolkit-archive-keyring.gpg"
+fi
 MET_APT_TEST_KEY_SHA256="$(sha256sum "$scratch/test-apt/myeasytoolkit-archive-keyring.gpg" | cut -d ' ' -f1)"
 export MET_APT_TEST_KEY_SHA256
 
 export GNUPGHOME="$scratch/stable" MET_GPG_PASSPHRASE_FILE="$scratch/stable/passphrase"
 stable_subkey="$(load_key "$stable_fingerprint" "$APT_SIGNING_KEY" "$APT_SIGNING_PASSPHRASE")"
 [[ "$stable_subkey" =~ ^[A-F0-9]{40}$ ]] || { echo 'Une seule sous-clé de signature APT stable est requise.' >&2; exit 1; }
-bash packaging/stage-release.sh "$artifacts" "$output" "$stable_fingerprint"
+MET_APT_SIGNING_SUBKEY="$stable_subkey" bash packaging/stage-release.sh "$artifacts" "$output" "$stable_fingerprint"
 if [[ -n "${MET_EXPECTED_APT_KEYRING:-}" ]]; then
   cmp "$MET_EXPECTED_APT_KEYRING" "$output/apt/myeasytoolkit-archive-keyring.gpg"
 fi

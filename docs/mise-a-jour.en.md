@@ -7,7 +7,7 @@
 | Debian and Ubuntu, through APT | `sudo apt update && sudo apt install --only-upgrade myeasytoolkit` |
 | macOS, Windows, Linux without APT | `myeasytoolkit update` |
 
-If you are using version 0.1.8 or earlier, run the installation command for your platform again once.
+If you are using version 0.1.8 or earlier, run the installation command for your platform again once. Once 0.1.9 is promoted, APT will reject the new stable index with the 0.1.8 keyring and cannot fetch the new keyring package through a regular update. Run `curl -fsSL https://myeasytoolkit.com/install.sh | bash` after promotion to install the new keyring and upgrade.
 
 `myeasytoolkit update --check` tells whether a newer version exists, without installing anything. `myeasytoolkit update` installs it where the running program is, including after an installation with `MET_INSTALL_DIR`. If the folder is protected, the command tells you what to do. For APT-managed installations, the command shows how to use APT.
 

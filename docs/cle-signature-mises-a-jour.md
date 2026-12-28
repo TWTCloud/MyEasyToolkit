@@ -1,48 +1,24 @@
 # Clé de signature des mises à jour
 
-`myeasytoolkit update` accepte une publication si son manifeste est signé par l’une des clés publiques de [`packaging/update-signing-keys.pub`](../packaging/update-signing-keys.pub), intégrées au programme à la compilation. Les paquets Debian gardent leur propre clé OpenPGP, décrite dans [Préparer une publication](distribution.md).
+`myeasytoolkit update` accepte une publication si son manifeste est signé par l’une des clés publiques de [`packaging/update-signing-keys.pub`](../packaging/update-signing-keys.pub), intégrées au programme à la compilation. Ce fichier contient actuellement uniquement des commentaires. Les suites APT utilisent chacune leur [certificat OpenPGP](distribution.md#configurer-les-signatures).
 
 ## Pourquoi une clé distincte de la clé APT
 
 | | Clé dédiée, format minisign | Sous-clé OpenPGP d’APT |
 | --- | --- | --- |
 | Vérificateur | `minisign-verify` : MIT, 1 crate, 66 Ko | `sequoia-openpgp` : LGPL, 232 crates, 1,9 Mo |
-| Expiration | Aucune : une vieille installation peut toujours se mettre à jour | 20 novembre 2028 : après rotation, les programmes qui ne connaissent pas la nouvelle sous-clé seraient bloqués |
+| Expiration | Aucune. L’installation doit connaître la clé active. | Les sous-clés APT expirent le 27 décembre 2028 en UTC. |
 | Compromission | N’affecte pas APT si seul le fichier de clé a fuité. Une fuite de l’environnement `prod` expose aussi la clé APT | Affecterait APT et les mises à jour |
 
 Tailles mesurées le 17 décembre 2026 sur un programme macOS arm64 minimal, compilé comme les versions publiées.
 
 ## Créer les clés
 
-À faire une fois, sur une machine de confiance. La clé **active** signe en CI. La clé de **secours** reste hors ligne : sa partie publique est intégrée dès maintenant pour que les installations existantes l’acceptent le jour où la clé active doit être remplacée.
+Suivez une procédure tenue hors de ce dépôt pour créer les clés **active** et **de secours**. La clé active signe en CI pour les deux canaux. Gardez la clé de secours hors ligne et intégrez sa partie publique dès la première publication pour que les installations puissent l’accepter lors d’une rotation.
 
-```bash
-brew install minisign
-```
-
-```bash
-minisign -G -E -p active.pub -s active.key
-```
-
-```bash
-minisign -G -E -p secours.pub -s secours.key
-```
-
-Choisissez un mot de passe différent pour chaque clé. L’option `-E` est nécessaire : sans elle, minisign 2 crée une clé que la version installée en CI ne sait pas utiliser.
-
-1. Ajoutez la dernière ligne de `active.pub`, puis celle de `secours.pub`, à `packaging/update-signing-keys.pub`. Ces lignes commencent par `RW` et sont publiques.
-2. Enregistrez la clé active et son mot de passe dans l’environnement `prod` :
-
-   ```bash
-   gh secret set UPDATE_SIGNING_KEY --env prod --repo TWTCloud/MyEasyToolkit < active.key
-   ```
-
-   ```bash
-   gh secret set UPDATE_SIGNING_PASSWORD --env prod --repo TWTCloud/MyEasyToolkit
-   ```
-
-3. Sauvegardez les deux fichiers `.key` hors ligne, leurs mots de passe séparément, puis effacez-les de la machine. Ne committez jamais un fichier `.key`.
-4. Après fusion sur `main`, lancez le workflow « Verify distribution signing key ». Il signe un fichier d’essai et le vérifie avec les clés du dépôt, sans rien publier.
+1. Ajoutez les clés publiques active et de secours à `packaging/update-signing-keys.pub`, une ligne commençant par `RW` par clé.
+2. Enregistrez la clé active et son mot de passe dans les secrets `UPDATE_SIGNING_KEY` et `UPDATE_SIGNING_PASSWORD` de `prod`.
+3. Après fusion sur `main`, lancez le workflow « Verify distribution signing key ». Il signe un fichier d’essai et le vérifie avec les clés du dépôt, sans publier.
 
 Le build de distribution exige une clé publique intégrée. Le job de signature dans `prod` exige les secrets et une signature compatible avec une clé intégrée avant toute publication.
 

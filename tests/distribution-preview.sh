@@ -17,6 +17,10 @@ new_apt_key() {
   "${gpg[@]}" --quick-generate-key "MET Preview $name <preview-$name@example.invalid>" rsa2048 cert 0
   fingerprint="$("${gpg[@]}" --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
   "${gpg[@]}" --quick-add-key "$fingerprint" rsa2048 sign 0
+  # La certification tierce doit survivre à l’export sans la clé publique qui l’a émise.
+  "${gpg[@]}" --quick-generate-key 'MET Preview Certification <cert@example.invalid>' rsa2048 cert 0 || return
+  "${gpg[@]}" --local-user cert@example.invalid --quick-sign-key "$fingerprint" >/dev/null || return
+  "${gpg[@]}" --export "$fingerprint" > "$work/$name.gpg"
   "${gpg[@]}" --armor --export-secret-subkeys "$fingerprint" > "$work/$name.secret"
   printf '%s\n' "$fingerprint"
 }
@@ -25,6 +29,18 @@ test_fingerprint="$(new_apt_key test)"
 export APT_SIGNING_KEY APT_TEST_SIGNING_KEY APT_SIGNING_PASSPHRASE=preview APT_TEST_SIGNING_PASSPHRASE=preview
 APT_SIGNING_KEY="$(cat "$work/stable.secret")"
 APT_TEST_SIGNING_KEY="$(cat "$work/test.secret")"
+export MET_EXPECTED_APT_KEYRING="$work/stable.gpg" MET_EXPECTED_APT_TEST_KEYRING="$work/test.gpg"
+printf '%s\n' "$stable_fingerprint" > "$work/stable.fingerprint"
+printf '%s\n' "$test_fingerprint" > "$work/test.fingerprint"
+SIGNING_KEY="$APT_SIGNING_KEY" SIGNING_PASSPHRASE=preview \
+  bash "$root/tests/verify-signing-secret.sh" "$work/stable.fingerprint" "$work/stable.gpg"
+SIGNING_KEY="$APT_TEST_SIGNING_KEY" SIGNING_PASSPHRASE=preview \
+  bash "$root/tests/verify-signing-secret.sh" "$work/test.fingerprint" "$work/test.gpg"
+if SIGNING_KEY="$APT_SIGNING_KEY" SIGNING_PASSPHRASE=preview \
+  bash "$root/tests/verify-signing-secret.sh" "$work/test.fingerprint" "$work/test.gpg"; then
+  echo 'Le secret stable doit être refusé pour le canal test.' >&2
+  exit 1
+fi
 printf 'preview\npreview\n' | minisign -G -p "$work/update.pub" -s "$work/update.key" >/dev/null
 tail -n 1 "$work/update.pub" > "$work/build/packaging/update-signing-keys.pub"
 export MET_UPDATE_KEYS_FILE="$work/build/packaging/update-signing-keys.pub"
