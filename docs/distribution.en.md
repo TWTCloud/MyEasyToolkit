@@ -7,3 +7,9 @@ With `PACKAGES_MYEASYTOOLKIT_COM_DEPLOY_ENABLED` enabled, a successful CI build 
 3. Check `releases/latest/manifest.json` and the stable APT index for `X.Y.Z`.
 
 See the update guide for [joining test and returning to stable](mise-a-jour.en.md#switch-to-the-test-channel) and the French distribution guide for [signing and publishing prerequisites](distribution.md).
+
+## License and corresponding source
+
+Starting with version 0.1.9, MyEasyToolkit is distributed under [AGPL-3.0-only](../LICENSE). Previously published versions through 0.1.8 remain under GPL-3.0-only. [Third-party components](../THIRD-PARTY.md) retain their licenses.
+
+See the French distribution guide for [finding the matching source archive and building offline](distribution.md#licence-et-sources-correspondantes).

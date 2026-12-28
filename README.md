@@ -62,4 +62,4 @@ Use `x` to review selected scripts and move or remove them before confirming the
 
 ## License
 
-The project code is licensed under [GPL-3.0-only](LICENSE). See the [third-party notices](THIRD-PARTY.md) and the [distribution guide](docs/distribution.md#licence-et-sources-correspondantes) for the corresponding source of licensed builds.
+Starting with version 0.1.9, the project code is licensed under [AGPL-3.0-only](LICENSE). Previously published versions through 0.1.8 remain under GPL-3.0-only. See the [third-party notices](THIRD-PARTY.md) and the [distribution guide](docs/distribution.en.md#license-and-corresponding-source) for the corresponding source of each build.

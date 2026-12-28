@@ -62,4 +62,4 @@ Ouvrez la série avec `x` pour déplacer ou retirer les scripts cochés avant de
 
 ## Licence
 
-Le code du projet est distribué sous [GPL-3.0-only](LICENSE). Consultez les [notices des composants tiers](THIRD-PARTY.md) et le [guide de distribution](docs/distribution.md#licence-et-sources-correspondantes) pour retrouver les sources qui correspondent aux binaires sous licence GPL.
+À partir de la version 0.1.9, le code du projet est distribué sous [AGPL-3.0-only](LICENSE). Les versions déjà publiées jusqu’à la 0.1.8 restent sous GPL-3.0-only. Consultez les [notices des composants tiers](THIRD-PARTY.md) et le [guide de distribution](docs/distribution.md#licence-et-sources-correspondantes) pour retrouver les sources qui correspondent à chaque binaire.

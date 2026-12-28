@@ -99,13 +99,15 @@ La clé publique et son empreinte sont versionnées dans `packaging/`. La public
 
 ## Licence et sources correspondantes
 
-Le code MyEasyToolkit est distribué sous [GPL-3.0-only](../LICENSE). Les
-[composants tiers](../THIRD-PARTY.md) conservent leurs licences.
+À partir de la version 0.1.9, le code de MyEasyToolkit est distribué sous
+[AGPL-3.0-only](../LICENSE). Les versions déjà publiées jusqu’à la 0.1.8
+restent sous GPL-3.0-only. Les [composants tiers](../THIRD-PARTY.md)
+conservent leurs licences.
 
-Pour une distribution produite après ce changement, le fichier
-`releases/latest/SOURCE.txt` sur le site de téléchargement donne l’URL de
-l’archive `myeasytoolkit-source.tar.gz` qui correspond exactement à ses
-binaires. Le paquet Debian et les archives Unix conservent aussi cette URL.
+Le fichier `releases/latest/SOURCE.txt` sur le site de téléchargement donne
+l’URL de l’archive `myeasytoolkit-source.tar.gz` qui correspond exactement
+aux binaires de la version publiée. Le paquet Debian et les archives Unix
+conservent aussi cette URL.
 Sous Windows, lancez `myeasytoolkit --help` pour retrouver l’URL de votre
 version installée.
 Les archives GitHub et les paquets déjà publiés restent liés à leur propre
