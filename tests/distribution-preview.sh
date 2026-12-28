@@ -7,6 +7,8 @@ work="$(mktemp -d)"
 trap 'GNUPGHOME="$work/stable-gnupg" gpgconf --kill gpg-agent || true; GNUPGHOME="$work/test-gnupg" gpgconf --kill gpg-agent || true; rm -rf "$work"' EXIT
 mkdir "$work/build" "$work/history"
 cp -R "$root"/{src,.cargo,Cargo.toml,Cargo.lock,packaging,installers,LICENSE,README.md,THIRD-PARTY.md} "$work/build/"
+(cd "$work/build" && cargo metadata --offline --locked --format-version 1 --no-deps) |
+  jq -e 'any(.packages[]; .name == "myeasytoolkit" and .license == "AGPL-3.0-only")' >/dev/null
 
 new_apt_key() {
   local name="$1" home="$work/$1-gnupg" fingerprint
@@ -75,6 +77,8 @@ build_bundle() {
   local other_package
   other_package="$(mktemp -d "$work/other.XXXXXX")"
   dpkg-deb -R "$artifacts/myeasytoolkit_${debian_version}_$native.deb" "$other_package"
+  grep -Fxq 'License: AGPL-3.0-only' "$other_package/usr/share/doc/myeasytoolkit/copyright"
+  tail -n +5 "$other_package/usr/share/doc/myeasytoolkit/copyright" | cmp "$root/LICENSE" -
   sed -i "s/^Architecture: .*/Architecture: $other/" "$other_package/DEBIAN/control"
   dpkg-deb -Zxz --build --root-owner-group "$other_package" "$artifacts/myeasytoolkit_${debian_version}_$other.deb"
   RELEASE_REVISION="$revision" MET_SOURCE_URL="https://example.invalid/test-$revision/myeasytoolkit-source.tar.gz" \

@@ -1,6 +1,6 @@
 # Third-party components
 
-MyEasyToolkit code contributed by TWT Cloud is licensed under **GNU GPL version 3 only**. The GPL text is provided in [LICENSE](https://github.com/TWTCloud/MyEasyToolkit/blob/main/LICENSE) and in the Debian package’s copyright file. Third-party code and data retain their upstream licenses.
+Starting with MyEasyToolkit 0.1.9, the project code is licensed under **GNU Affero General Public License version 3 only (AGPL-3.0-only)**. The license text is provided in [LICENSE](https://github.com/TWTCloud/MyEasyToolkit/blob/main/LICENSE) and in the Debian package’s copyright file. Previously published versions through 0.1.8 remain under GPL-3.0-only. Third-party code and data retain their upstream licenses.
 
 The corresponding source archive for each new binary distribution includes the Cargo lockfile, build scripts, and the vendored crates with their original notices.
 
