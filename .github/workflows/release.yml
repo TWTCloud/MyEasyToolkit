@@ -102,6 +102,7 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           UPDATE_SIGNING_PASSWORD: ${{ secrets.UPDATE_SIGNING_PASSWORD }}
           MET_EXPECTED_APT_KEYRING: packaging/myeasytoolkit-archive-keyring.gpg
+          MET_EXPECTED_APT_TEST_KEYRING: packaging/myeasytoolkit-test-keyring.gpg
         run: |
           set -euo pipefail
           grep -q '^RW' packaging/update-signing-keys.pub

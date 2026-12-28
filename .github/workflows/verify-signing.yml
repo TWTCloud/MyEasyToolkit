@@ -19,12 +19,18 @@ jobs:
     environment: prod
     steps:
       - uses: actions/checkout@v7
-      - name: Verify signing without publishing
+      - name: Verify stable APT signing without publishing
         shell: bash
         env:
           SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
           SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
-        run: bash tests/verify-signing-secret.sh
+        run: bash tests/verify-signing-secret.sh packaging/archive-fingerprint.txt packaging/myeasytoolkit-archive-keyring.gpg
+      - name: Verify test APT signing without publishing
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.APT_TEST_SIGNING_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.APT_TEST_SIGNING_PASSPHRASE }}
+        run: bash tests/verify-signing-secret.sh packaging/test-archive-fingerprint.txt packaging/myeasytoolkit-test-keyring.gpg
       - name: Verify access to site deployment workflow
         env:
           GH_TOKEN: ${{ secrets.PACKAGES_MYEASYTOOLKIT_COM }}

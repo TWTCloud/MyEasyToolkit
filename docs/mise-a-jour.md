@@ -7,7 +7,7 @@
 | Debian et Ubuntu, par APT | `sudo apt update && sudo apt install --only-upgrade myeasytoolkit` |
 | macOS, Windows, Linux hors APT | `myeasytoolkit update` |
 
-Les versions jusqu’à la 0.1.8 nécessitent de relancer une fois la commande d’installation de votre plateforme.
+Les versions jusqu’à la 0.1.8 nécessitent de relancer une fois la commande d’installation de votre plateforme. Pour une installation APT, suivez la [procédure après la promotion de la 0.1.9](installation-apt.md#installer-ou-rétablir-le-dépôt-stable).
 
 `myeasytoolkit update --check` indique si une version plus récente existe, sans rien installer. `myeasytoolkit update` l’installe à l’emplacement du programme lancé, y compris après une installation avec `MET_INSTALL_DIR`. Si le dossier est protégé, la commande propose la marche à suivre. Pour les installations gérées par APT, la commande indique comment utiliser APT.
 
