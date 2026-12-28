@@ -19,7 +19,7 @@ new_apt_key() {
   "${gpg[@]}" --quick-add-key "$fingerprint" rsa2048 sign 0
   # La certification tierce doit survivre à l’export sans la clé publique qui l’a émise.
   "${gpg[@]}" --quick-generate-key 'MET Preview Certification <cert@example.invalid>' rsa2048 cert 0 || return
-  "${gpg[@]}" --local-user cert@example.invalid --quick-sign-key "$fingerprint" || return
+  "${gpg[@]}" --local-user cert@example.invalid --quick-sign-key "$fingerprint" >/dev/null || return
   "${gpg[@]}" --export "$fingerprint" > "$work/$name.gpg"
   "${gpg[@]}" --armor --export-secret-subkeys "$fingerprint" > "$work/$name.secret"
   printf '%s\n' "$fingerprint"
