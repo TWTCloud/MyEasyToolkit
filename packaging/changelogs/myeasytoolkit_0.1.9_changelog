@@ -1,0 +1,16 @@
+myeasytoolkit (0.1.9) stable; urgency=medium
+
+  * Revoir l’interface terminal et proposer les guides et l’interface en
+    français et en anglais.
+  * Mémoriser les favoris et les dernières sources, réordonner les scripts
+    de la file et consulter le journal local des exécutions.
+  * Choisir les arguments et variables d’environnement avant de confirmer
+    l’exécution d’un script.
+  * Chercher un script dans tout le dépôt GitHub ou dans ses sous-dossiers,
+    et retrouver les noms tronqués dans les index Apache.
+  * Vérifier les mises à jour signées hors APT et proposer les canaux stable
+    et test.
+  * Distribuer le programme sous AGPL-3.0-only et continuer à publier les
+    sources correspondant à chaque version binaire.
+
+ -- MyEasyToolkit <security@myeasytoolkit.com>  Tue, 29 Dec 2026 20:49:59 +0000
