@@ -1,0 +1,10 @@
+myeasytoolkit-archive-keyring (0.1.9) stable; urgency=medium
+
+  * Fournir le nouveau certificat OpenPGP du canal stable. Le canal test
+    utilise son propre trousseau.
+  * Après la promotion de la 0.1.9, relancer l’installateur avec
+    `curl -fsSL https://myeasytoolkit.com/install.sh | bash` pour mettre à
+    niveau une installation APT en 0.1.8 ou antérieure. Le trousseau
+    précédent ne permet pas de vérifier le nouvel index stable.
+
+ -- MyEasyToolkit <security@myeasytoolkit.com>  Tue, 29 Dec 2026 20:49:59 +0000
