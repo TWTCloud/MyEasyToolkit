@@ -25,7 +25,7 @@ Pour un dépôt privé, définissez la variable d’environnement facultative `M
 
 `o` modifie l’adresse d’un dépôt distant. Une erreur laisse l’adresse modifiable et indique sa cause.
 
-Les chargements n’immobilisent pas l’interface : une animation et la durée écoulée les signalent, `Échap` les annule. Un dossier distant déjà ouvert revient sans nouvelle demande ; `r` l’actualise.
+Une animation et la durée écoulée signalent les chargements distants. `Échap` rend la main immédiatement. Une requête déjà envoyée se termine en arrière-plan et l’outil ignore sa réponse. Un dossier distant déjà ouvert revient sans nouvelle demande. `r` l’actualise.
 
 ### Sources mémorisées
 
@@ -125,7 +125,7 @@ Un script lancé seul laisse sa sortie à l’écran :
 
 - `Entrée` revient à la liste ;
 - `r` relit le script, pour le relancer ;
-- `s` enregistre la sortie dans un fichier `.log` du dossier de lancement, lisible par votre seul compte et sans écraser de fichier existant ;
+- `s` enregistre la sortie dans un nouveau fichier `.log` du dossier de lancement. Sous Unix, le fichier est créé avec le mode `0600`. Sous Windows, il hérite des autorisations du dossier. Si la sortie contient des données sensibles, lancez l’outil depuis un dossier privé.
 - `↑` `↓` `Pg↑` `Pg↓` `Début` `Fin` parcourent l’historique.
 
 L’historique est limité à 10 000 lignes et reste en mémoire, sauf si vous l’enregistrez.
