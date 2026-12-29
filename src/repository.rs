@@ -511,9 +511,21 @@ fn parse_listing(base: &Url, html: &str) -> Vec<Entry> {
         if leaf.is_empty() || leaf.contains('/') || leaf.eq_ignore_ascii_case("%2e%2e") {
             continue;
         }
-        let name = link.text().collect::<String>().trim().to_owned();
+        let mut name = link.text().collect::<String>().trim().to_owned();
         if name.is_empty() || name == "Parent Directory" {
             continue;
+        }
+        // Apache shortens long link labels to a prefix followed by "..>".
+        if let Some(prefix) = name.strip_suffix("..>") {
+            let full_name = decode_segment(tail);
+            // Apache can truncate in the middle of a UTF-8 character.
+            if full_name
+                .trim_start()
+                .starts_with(prefix.trim_end_matches('\u{fffd}'))
+                && !full_name.chars().any(char::is_control)
+            {
+                name = full_name;
+            }
         }
         url.set_fragment(None);
         if !result.iter().any(|entry| entry.url == url) {
