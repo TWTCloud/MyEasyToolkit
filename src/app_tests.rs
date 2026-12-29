@@ -633,6 +633,26 @@ fn the_title_of_a_file_index_is_not_a_path() {
 }
 
 #[test]
+fn apache_truncated_names_can_be_searched_by_their_full_filename() {
+    let index = concat!(
+        r#"<a href="Sauvegarder%20les%20%C3%A9tats%20locaux.sh">Sauvegarder les �..&gt;</a>"#,
+        r#"<a href="autre.sh">Libellé court..&gt;</a>"#,
+    );
+    let (address, server) = serve(vec![(200, index)]);
+    let mut screen = Screen::new(80, 24);
+    screen.app.start(Some(&address));
+    screen.loaded();
+    server.join().unwrap();
+    assert_eq!(
+        screen.names(),
+        ["Libellé court..>", "Sauvegarder les états locaux.sh"]
+    );
+    screen.press(&[Char('/')]);
+    screen.write("locaux.sh");
+    assert_eq!(screen.names(), ["Sauvegarder les états locaux.sh"]);
+}
+
+#[test]
 fn a_wide_search_covers_a_whole_github_repository_but_no_file_index() {
     let root = github_url("https://github.com/equipe/outils").unwrap();
     let entry = |path: &str, directory| Entry {
