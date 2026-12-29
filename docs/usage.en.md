@@ -25,7 +25,7 @@ For a private repository, set the optional `MET_GITHUB_TOKEN` environment variab
 
 `o` changes the address of a remote repository. After an error, the address stays editable and the cause is shown.
 
-Loading never blocks the interface: an animation and the elapsed time show it, and `Esc` cancels it. A remote folder you already opened comes back without a new request; `r` refreshes it.
+An animation and the elapsed time show when a remote source is loading. Press `Esc` to return immediately. A request already sent finishes in the background and the tool discards its response. A remote folder you already opened comes back without a new request. Press `r` to refresh it.
 
 ### Saved sources
 
@@ -125,7 +125,7 @@ A script run on its own leaves its output on screen:
 
 - `Enter` returns to the list;
 - `r` reads the script again, to run it again;
-- `s` saves the output to a `.log` file in the folder you started from, readable by your account only and without overwriting any file;
+- `s` saves the output to a new `.log` file in the folder you started from. On Unix, the file is created with mode `0600`. On Windows, it inherits the folder’s permissions. If the output contains sensitive data, start the tool from a private folder.
 - `↑` `↓` `PgUp` `PgDn` `Home` `End` scroll through the history.
 
 The history is limited to 10,000 lines and stays in memory unless you save it.
