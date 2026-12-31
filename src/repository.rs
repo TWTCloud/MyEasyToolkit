@@ -14,11 +14,12 @@ use std::{
     collections::VecDeque,
     io::{ErrorKind, Read},
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const GITHUB_CONTENTS_LIMIT: usize = 1_000;
 /// GitHub itself stops at 7 MB.
 const TREE_BYTES: u64 = 8 * 1024 * 1024;
 /// Enough for any collection of scripts, and a bound for a folder that is not one.
@@ -298,14 +299,18 @@ fn github_resolved_url(url: &Url, bytes: &[u8]) -> Result<Url, Problem> {
     Ok(resolved)
 }
 
-fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Problem> {
+fn github_listing(
+    base: &Url,
+    bytes: &[u8],
+    mut load_tree: impl FnMut(&Url) -> Result<Vec<u8>, FetchError>,
+) -> Result<Vec<Entry>, FetchError> {
     let data: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| t().github_unreadable.problem())?;
     let items = data
         .as_array()
         .ok_or_else(|| t().github_unreadable.problem())?;
-    if items.len() >= 1000 {
-        return Err(t().github_folder_too_large.problem());
+    if items.len() >= GITHUB_CONTENTS_LIMIT {
+        return github_folder_tree(base, &mut load_tree);
     }
     let mut entries = Vec::new();
     for item in items {
@@ -337,17 +342,61 @@ fn parse_github_listing(base: &Url, bytes: &[u8]) -> Result<Vec<Entry>, Problem>
     Ok(entries)
 }
 
-/// One request gives the whole branch, whatever its number of folders.
-fn github_tree_url(root: &Url) -> Result<Url, Problem> {
-    let (owner, repo, _) = github_contents(root).ok_or_else(|| t().invalid_address.problem())?;
-    let mut url = root.clone();
+fn github_tree_request(base: &Url, reference: &str) -> Result<Url, Problem> {
+    let (owner, repo, _) = github_contents(base).ok_or_else(|| t().invalid_address.problem())?;
+    let mut url = base.clone();
+    url.set_query(None);
     url.set_path(&format!("/repos/{owner}/{repo}/git/trees"));
-    let reference = github_ref(root).map_or_else(|| "HEAD".to_owned(), |r| qualified_ref(&r));
     url.path_segments_mut()
         .map_err(|_| t().invalid_address.problem())?
-        .push(&reference);
+        .push(reference);
+    Ok(url)
+}
+
+fn github_tree_ref(base: &Url) -> String {
+    github_ref(base).map_or_else(|| "HEAD".to_owned(), |reference| qualified_ref(&reference))
+}
+
+/// One request gives the whole branch, whatever its number of folders.
+fn github_tree_url(root: &Url) -> Result<Url, Problem> {
+    let mut url = github_tree_request(root, &github_tree_ref(root))?;
     url.set_query(Some("recursive=1"));
     Ok(url)
+}
+
+/// Find the requested subtree without downloading the unrelated parts of the branch.
+fn github_folder_tree(
+    base: &Url,
+    load_tree: &mut impl FnMut(&Url) -> Result<Vec<u8>, FetchError>,
+) -> Result<Vec<Entry>, FetchError> {
+    let unreadable = || t().github_unreadable.problem();
+    let (_, _, folder) = github_contents(base).ok_or_else(unreadable)?;
+    let mut reference = github_tree_ref(base);
+    for segment in folder.split_terminator('/') {
+        let name = decode_segment(segment);
+        let bytes = load_tree(&github_tree_request(base, &reference)?)?;
+        let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
+        if data["truncated"] != false {
+            return Err(t().github_folder_too_large.problem().into());
+        }
+        let entries = data["tree"].as_array().ok_or_else(unreadable)?;
+        let child = entries
+            .iter()
+            .find(|entry| entry["type"] == "tree" && entry["path"] == name.as_str())
+            .ok_or_else(|| t().github_not_found.problem())?;
+        reference = child["sha"]
+            .as_str()
+            .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(unreadable)?
+            .to_owned();
+    }
+    let bytes = load_tree(&github_tree_request(base, &reference)?)?;
+    let mut tree = parse_github_tree(base, &bytes)?;
+    if !tree.complete {
+        return Err(t().github_folder_too_large.problem().into());
+    }
+    sort_entries(&mut tree.entries);
+    Ok(tree.entries)
 }
 
 fn parse_github_tree(root: &Url, bytes: &[u8]) -> Result<Tree, Problem> {
@@ -597,12 +646,19 @@ impl Repository {
         if url.scheme() == "file" {
             return Ok(local_listing(url)?);
         }
+        let started = Instant::now();
         let data = self.fetch(url, None, MAX_BYTES, TIMEOUT)?;
-        Ok(if github_contents(url).is_some() {
-            parse_github_listing(url, &data)?
+        if github_contents(url).is_some() {
+            github_listing(url, &data, |tree_url| {
+                let remaining = TIMEOUT.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Err((t().no_answer)(host(url), TIMEOUT.as_secs()).into());
+                }
+                self.fetch(tree_url, None, TREE_BYTES, remaining)
+            })
         } else {
-            parse_listing(url, &String::from_utf8_lossy(&data))
-        })
+            Ok(parse_listing(url, &String::from_utf8_lossy(&data)))
+        }
     }
     /// Everything below a local folder, or the whole branch of a GitHub repository.
     pub fn tree(&self, url: &Url) -> Result<Tree, FetchError> {
@@ -865,7 +921,8 @@ mod tests {
         assert!(github_url("https://github.com/equipe/outils/blob/main/test.sh").is_err());
         assert!(github_url("https://github.com/equipe/outils/tree/main?token=example").is_err());
         let data = br#"[{"name":"z.sh","type":"file"},{"name":"ct","type":"dir"},{"name":"link","type":"symlink"}]"#;
-        let entries = parse_github_listing(&root, data).unwrap();
+        let entries =
+            github_listing(&root, data, |_| panic!("small folder needs no tree")).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(
             entries[0].url.as_str(),
@@ -899,13 +956,18 @@ mod tests {
         // The closest first; links and submodules are left out, as in a folder.
         assert_eq!(tree.paths, ["mes outils", "z.sh", "mes outils/a#b.sh"]);
         assert!(tree.complete);
-        let folder = parse_github_listing(
+        let folder = github_listing(
             &root,
             br#"[{"name":"mes outils","type":"dir"},{"name":"z.sh","type":"file"}]"#,
+            |_| panic!("small folder needs no tree"),
         )
         .unwrap();
         assert_eq!(tree.entries[..2], folder);
-        let file = parse_github_listing(&folder[0].url, br##"[{"name":"a#b.sh","type":"file"}]"##);
+        let file = github_listing(
+            &folder[0].url,
+            br##"[{"name":"a#b.sh","type":"file"}]"##,
+            |_| panic!("small folder needs no tree"),
+        );
         assert_eq!(tree.entries[2..], file.unwrap());
 
         let partial = parse_github_tree(&root, br#"{"truncated":true,"tree":[]}"#).unwrap();
@@ -920,6 +982,69 @@ mod tests {
             github_tree_url(&root).unwrap().path(),
             "/repos/equipe/table-of-contents/git/trees/HEAD"
         );
+    }
+
+    #[test]
+    fn a_full_contents_response_lists_the_entire_selected_subtree() {
+        use serde_json::json;
+
+        let folder =
+            github_url("https://github.com/equipe/outils/tree/feature%2Fnet/mes%20outils").unwrap();
+        let sha = "a".repeat(40);
+        let root_tree = json!({"truncated": false, "tree": [
+            {"path": "mes outils", "type": "tree", "sha": sha},
+            {"path": "autres", "type": "tree", "sha": "b".repeat(40)}
+        ]});
+        let initial: Vec<_> = (0..GITHUB_CONTENTS_LIMIT)
+            .map(|index| json!({"name": format!("script-{index:04}.sh"), "type": "file"}))
+            .collect();
+        let mut children: Vec<_> = (0..=GITHUB_CONTENTS_LIMIT)
+            .map(|index| json!({"path": format!("script-{index:04}.sh"), "type": "blob"}))
+            .collect();
+        children.extend([
+            json!({"path": "outils#bis", "type": "tree"}),
+            json!({"path": "lien.sh", "type": "blob", "mode": "120000"}),
+            json!({"path": "module", "type": "commit"}),
+        ]);
+        let child_tree = json!({"truncated": false, "tree": children});
+        let mut replies = [
+            ("refs%2Fheads%2Ffeature%2Fnet".to_owned(), root_tree),
+            (sha, child_tree),
+        ]
+        .into_iter();
+        let entries = github_listing(&folder, &serde_json::to_vec(&initial).unwrap(), |url| {
+            let (reference, body) = replies
+                .next()
+                .expect("only the selected subtree is visited");
+            assert_eq!(
+                url.path(),
+                format!("/repos/equipe/outils/git/trees/{reference}")
+            );
+            assert_eq!(url.query(), None);
+            Ok(serde_json::to_vec(&body).unwrap())
+        })
+        .unwrap();
+        assert!(replies.next().is_none());
+        assert_eq!(entries.len(), GITHUB_CONTENTS_LIMIT + 2);
+        assert_eq!(entries[0].name, "outils#bis");
+        assert!(entries[0].directory);
+        assert!(entries[0]
+            .url
+            .path()
+            .ends_with("/mes%20outils/outils%23bis/"));
+        let last = entries.last().unwrap();
+        assert_eq!(last.name, "script-1000.sh");
+        assert_eq!(github_ref(&last.url).as_deref(), Some("feature/net"));
+    }
+
+    #[test]
+    fn a_truncated_subtree_does_not_replace_the_folder_with_partial_results() {
+        let root = github_url("https://github.com/equipe/outils").unwrap();
+        let result = github_folder_tree(&root, &mut |url| {
+            assert!(url.path().ends_with("/git/trees/HEAD"));
+            Ok(br#"{"truncated":true,"tree":[]}"#.to_vec())
+        });
+        assert!(result.is_err());
     }
 
     #[test]
@@ -989,7 +1114,8 @@ mod tests {
             "https://api.github.com/repos/equipe/outils/contents/tools%20here?ref=refs%2Fheads%2Ffeature%2Fnet"
         );
         let data = br#"[{"name":"test.sh","type":"file"},{"name":"test.txt","type":"file"}]"#;
-        let entries = parse_github_listing(&opened, data).unwrap();
+        let entries =
+            github_listing(&opened, data, |_| panic!("small folder needs no tree")).unwrap();
         for entry in &entries {
             let url = github_request_url(&entry.url);
             assert_eq!(github_ref(&url).as_deref(), Some("refs/heads/feature/net"));

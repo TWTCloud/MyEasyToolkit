@@ -19,7 +19,7 @@ The three sources are at the top of the screen. Click one, or use `1`, `2` and `
 
 - **Local**: the folder you started the tool from. You can go up to the root of the disk.
 - **HTTP**: an Apache-style HTTP(S) file index. The prefilled address can be edited to use `http://` if needed.
-- **GitHub** opens a repository on its default branch, or a specific branch and folder with a link ending in `/tree/branch/folder`. For example, `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` opens `ct` on `main`. Paste links with branch names containing slashes as copied from GitHub. GitHub limits unauthenticated requests to 60 per hour and directory listings to 1,000 items.
+- **GitHub** opens a repository on its default branch, or a specific branch and folder with a link ending in `/tree/branch/folder`. For example, `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` opens `ct` on `main`. Paste links with branch names containing slashes as copied from GitHub. GitHub limits unauthenticated requests to 60 per hour. When the listing reaches 1,000 items, the tool uses the Git Trees API to fetch the full folder.
 
 For a private repository, set the optional `MET_GITHUB_TOKEN` environment variable before launching the tool. A fine-grained GitHub token needs read access to **Contents** for that repository. The tool uses it only for HTTPS requests to the GitHub API. It keeps the token in memory and excludes it from script environments.
 
