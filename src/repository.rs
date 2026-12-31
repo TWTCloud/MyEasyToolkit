@@ -712,7 +712,7 @@ fn github_authorization(token: &str) -> Result<HeaderValue, ()> {
 }
 
 fn protects_credentials(url: &Url) -> bool {
-    url.scheme() == "https" || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+    url.scheme() == "https" || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 fn raw_accept(url: &Url) -> Option<&'static str> {
@@ -1113,6 +1113,8 @@ mod tests {
             ("https://exemple.invalid/", true),
             ("http://exemple.invalid/", false),
             ("http://127.0.0.1:8080/", true),
+            ("http://[::1]:8080/", true),
+            ("http://[2001:db8::1]:8080/", false),
             ("http://127.0.0.1.exemple.invalid/", false),
         ] {
             let url = Url::parse(address).unwrap();
