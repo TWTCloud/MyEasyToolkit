@@ -192,7 +192,7 @@ pub static FRENCH: Texts = Texts {
         "Réessayez. Si l’erreur persiste, consultez www.githubstatus.com.",
     ),
     github_folder_too_large: Fixed(
-        "Ce dossier contient plus de 1 000 éléments.",
+        "GitHub n’a renvoyé qu’une partie du dossier.",
         "GitHub ne les liste pas tous : clonez le dépôt, puis ouvrez-le en local.",
     ),
     invalid_path: Fixed(

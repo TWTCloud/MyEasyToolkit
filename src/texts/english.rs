@@ -192,7 +192,7 @@ pub static ENGLISH: Texts = Texts {
         "Try again. If it keeps failing, see www.githubstatus.com.",
     ),
     github_folder_too_large: Fixed(
-        "This folder contains more than 1,000 items.",
+        "GitHub could only send part of this folder.",
         "GitHub does not list them all: clone the repository, then open it locally.",
     ),
     invalid_path: Fixed(

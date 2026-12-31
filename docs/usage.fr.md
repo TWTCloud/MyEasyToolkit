@@ -19,7 +19,7 @@ Les trois sources sont en haut de l’écran. Cliquez dessus ou utilisez `1`, `2
 
 - **Local** : le dossier dans lequel vous avez lancé l’outil. Vous pouvez remonter jusqu’à la racine du disque.
 - **HTTP** : un index de fichiers HTTP(S) de type Apache. L’adresse préremplie peut être modifiée pour utiliser `http://` si nécessaire.
-- **GitHub** ouvre un dépôt sur sa branche par défaut, ou une branche et un dossier précis avec un lien se terminant par `/tree/branche/dossier`. Par exemple, `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` ouvre `ct` sur `main`. Collez les liens dont la branche comporte des barres obliques tels que GitHub les fournit. GitHub limite les requêtes sans authentification à 60 par heure et les listes à 1 000 éléments.
+- **GitHub** ouvre un dépôt sur sa branche par défaut, ou une branche et un dossier précis avec un lien se terminant par `/tree/branche/dossier`. Par exemple, `https://github.com/community-scripts/ProxmoxVE/tree/main/ct` ouvre `ct` sur `main`. Collez les liens dont la branche comporte des barres obliques tels que GitHub les fournit. GitHub limite les requêtes sans authentification à 60 par heure. Quand la liste atteint 1 000 éléments, l’outil utilise l’API Git Trees pour obtenir le dossier complet.
 
 Pour un dépôt privé, définissez la variable d’environnement facultative `MET_GITHUB_TOKEN` avant de lancer l’outil. Un jeton GitHub à permissions fines requiert l’accès en lecture au **contenu** de ce dépôt. L’outil l’utilise uniquement pour les requêtes HTTPS à l’API GitHub. Il garde le jeton en mémoire et l’exclut de l’environnement des scripts.
 
